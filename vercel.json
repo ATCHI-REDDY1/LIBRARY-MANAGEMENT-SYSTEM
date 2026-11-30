@@ -1,5 +1,0 @@
-{
-  "installCommand": "echo \"Skipping install for static frontend\"",
-  "buildCommand": "echo \"Static frontend ready\"",
-  "outputDirectory": "frontend"
-}
