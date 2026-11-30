@@ -74,13 +74,252 @@ const downloadBookPdf = async (book) => {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
 };
-const DEFAULT_PREF = { lang: "en", theme: "light" };
+const PDFJS_MODULE_SRC =
+  "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/build/pdf.min.mjs";
+const PDFJS_WORKER_SRC =
+  "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/build/pdf.worker.min.mjs";
+const bookFieldName = (value) => {
+  const field = String(value || "")
+    .toLowerCase()
+    .replace(/[^a-z]+/g, " ")
+    .trim();
+  if (/^(book )?title$/.test(field)) return "title";
+  if (/^(book )?author$/.test(field)) return "author";
+  if (/^(book )?category$/.test(field) || field === "genre") return "category";
+  return null;
+};
+const cleanBookField = (value) =>
+  String(value || "")
+    .replace(/^[\s|;,]+|[\s|;,]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+const parsePdfBookLines = (rows) => {
+  const records = [];
+  let labelRecord = {};
+  let pendingField = null;
+  let delimitedColumns = null;
+  let tableColumns = null;
+  const addRecord = (record) => {
+    const book = {
+      title: cleanBookField(record.title),
+      author: cleanBookField(record.author),
+      cat: cleanBookField(record.category),
+    };
+    if (book.title && book.author && book.cat) {
+      if (record.ordinal && record.pageNumber) {
+        records.push({ ...book, ordinal: record.ordinal, pageNumber: record.pageNumber });
+      } else {
+        records.push(book);
+      }
+    }
+  };
+  const finishLabelRecord = () => {
+    addRecord(labelRecord);
+    labelRecord = {};
+    pendingField = null;
+  };
+  const delimiterFor = (text) => {
+    if (text.includes("|")) return /\s*\|\s*/;
+    if (text.includes("\t")) return /\t+/;
+    if ((text.match(/;/g) || []).length >= 2) return /\s*;\s*/;
+    return null;
+  };
+  for (const row of rows) {
+    const rawText = row.items.map((item) => item.str).join(" ").trim();
+    if (!rawText) continue;
+    const text = rawText.replace(/\s+/g, " ");
+    const headerPositions = {};
+    for (const item of row.items) {
+      const field = bookFieldName(item.str);
+      if (field && headerPositions[field] == null) headerPositions[field] = item.x;
+    }
+    if (["title", "author", "category"].every((field) => headerPositions[field] != null)) {
+      if (Object.keys(labelRecord).length) finishLabelRecord();
+      tableColumns = headerPositions;
+      continue;
+    }
+    const numberedTitle = text.match(/^\s*(\d{1,4})[.)]\s+(.+?)\s*$/);
+    if (numberedTitle) {
+      if (Object.keys(labelRecord).length) finishLabelRecord();
+      labelRecord.title = cleanBookField(numberedTitle[2]);
+      labelRecord.ordinal = Number(numberedTitle[1]);
+      labelRecord.pageNumber = row.pageNumber;
+      pendingField = "title";
+      continue;
+    }
+    const delimiter = delimiterFor(rawText);
+    const cells = delimiter ? rawText.split(delimiter).map(cleanBookField) : null;
+    if (cells && cells.length >= 3) {
+      if (Object.keys(labelRecord).length) finishLabelRecord();
+      const header = cells.map(bookFieldName);
+      if (["title", "author", "category"].every((field) => header.includes(field))) {
+        delimitedColumns = Object.fromEntries(header.map((field, index) => [field, index]).filter(([field]) => field));
+        continue;
+      }
+      const columns = delimitedColumns || { title: 0, author: 1, category: 2 };
+      addRecord({
+        title: cells[columns.title],
+        author: cells[columns.author],
+        category: cells[columns.category],
+      });
+      continue;
+    }
+    const labels = [...text.matchAll(/\b(title|author|category|genre)\s*:\s*/gi)];
+    if (labels.length) {
+      labels.forEach((match, index) => {
+        const field = bookFieldName(match[1]);
+        if (field === "title" && Object.keys(labelRecord).length) finishLabelRecord();
+        const start = match.index + match[0].length;
+        const end = index + 1 < labels.length ? labels[index + 1].index : text.length;
+        const value = cleanBookField(text.slice(start, end));
+        if (value) {
+          labelRecord[field] = value;
+          pendingField = null;
+        } else {
+          pendingField = field;
+        }
+      });
+      continue;
+    }
+    if (pendingField) {
+      const value = cleanBookField(text);
+      if (value) {
+        if (pendingField === "title" && labelRecord.title) {
+          labelRecord.title += " " + value;
+        } else {
+          labelRecord[pendingField] = value;
+          if (pendingField !== "title") pendingField = null;
+        }
+      }
+      continue;
+    }
+    if (tableColumns) {
+      if (Object.keys(labelRecord).length) finishLabelRecord();
+      const orderedColumns = Object.entries(tableColumns).sort((a, b) => a[1] - b[1]);
+      const cellsByField = { title: [], author: [], category: [] };
+      for (const item of row.items) {
+        if (!item.str.trim()) continue;
+        let column = 0;
+        for (let index = 0; index < orderedColumns.length - 1; index++) {
+          const boundary = (orderedColumns[index][1] + orderedColumns[index + 1][1]) / 2;
+          if (item.x >= boundary) column = index + 1;
+        }
+        cellsByField[orderedColumns[column][0]].push(item.str);
+      }
+      addRecord({
+        title: cellsByField.title.join(" "),
+        author: cellsByField.author.join(" "),
+        category: cellsByField.category.join(" "),
+      });
+    }
+  }
+  finishLabelRecord();
+  return records;
+};
+const attachPdfBookCovers = async (pdf, records) => {
+  const recordsByPage = new Map();
+  for (const record of records) {
+    if (!record.ordinal || !record.pageNumber) continue;
+    if (!recordsByPage.has(record.pageNumber)) recordsByPage.set(record.pageNumber, []);
+    recordsByPage.get(record.pageNumber).push(record);
+  }
+  for (const [pageNumber, pageRecords] of recordsByPage) {
+    const page = await pdf.getPage(pageNumber);
+    const viewport = page.getViewport({ scale: 1.5 });
+    const pageCanvas = document.createElement("canvas");
+    pageCanvas.width = Math.ceil(viewport.width);
+    pageCanvas.height = Math.ceil(viewport.height);
+    const pageContext = pageCanvas.getContext("2d");
+    if (!pageContext) throw new Error("Could not prepare PDF cover extraction.");
+    await page.render({ canvasContext: pageContext, viewport }).promise;
+    for (const record of pageRecords) {
+      const slot = (record.ordinal - 1) % 8;
+      const column = slot % 4;
+      const gridRow = Math.floor(slot / 4);
+      const sourceX = Math.round(viewport.width * (0.095 + column * 0.215));
+      const sourceY = Math.round(viewport.height * (0.175 + gridRow * 0.275));
+      const sourceWidth = Math.round(viewport.width * 0.17);
+      const sourceHeight = Math.round(viewport.height * 0.16);
+      const coverCanvas = document.createElement("canvas");
+      coverCanvas.width = sourceWidth;
+      coverCanvas.height = sourceHeight;
+      const coverContext = coverCanvas.getContext("2d");
+      if (!coverContext) throw new Error("Could not prepare a book cover image.");
+      coverContext.drawImage(
+        pageCanvas,
+        sourceX,
+        sourceY,
+        sourceWidth,
+        sourceHeight,
+        0,
+        0,
+        sourceWidth,
+        sourceHeight,
+      );
+      record.cover = coverCanvas.toDataURL("image/jpeg", 0.88);
+      coverCanvas.width = 0;
+      coverCanvas.height = 0;
+    }
+    pageCanvas.width = 0;
+    pageCanvas.height = 0;
+  }
+};
+const readBooksFromPdf = async (file) => {
+  const pdfjs = await import(PDFJS_MODULE_SRC);
+  pdfjs.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_SRC;
+  const loadingTask = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+  const pdf = await loadingTask.promise;
+  try {
+    const rows = [];
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+      const page = await pdf.getPage(pageNumber);
+      const content = await page.getTextContent();
+      let row = null;
+      const items = content.items
+        .filter((item) => typeof item.str === "string" && item.str.trim())
+        .map((item) => ({
+          str: item.str,
+          x: item.transform[4],
+          y: item.transform[5],
+          hasEOL: item.hasEOL,
+        }));
+      for (const item of items) {
+        if (!row || Math.abs(row.y - item.y) > 3) {
+          row = { y: item.y, items: [] };
+          row.pageNumber = pageNumber;
+          rows.push(row);
+        }
+        row.items.push(item);
+        if (item.hasEOL) row = null;
+      }
+    }
+    if (!rows.length) {
+      throw new Error("This PDF contains no selectable text. Scanned PDFs need OCR before import.");
+    }
+    const records = parsePdfBookLines(rows);
+    if (!records.length) {
+      throw new Error(
+        "No book records found. Use a table with Title, Author, Category headings, pipe-separated rows, or labeled fields.",
+      );
+    }
+    const isCatalogGrid = rows.some((row) =>
+      row.items.some((item) => item.str.toLowerCase().includes("book catalog")),
+    );
+    if (isCatalogGrid && records.every((record) => record.ordinal && record.pageNumber)) {
+      await attachPdfBookCovers(pdf, records);
+    }
+    return records;
+  } finally {
+    await pdf.destroy();
+  }
+};
+const DEFAULT_PREF = { lang: "en", theme: "dark" };
 // The server stores preferences as {} on a fresh database; without merging in the
 // defaults, T[pref.lang] is undefined and the app crashes right after login.
 const normPref = (p) => {
   const m = { ...DEFAULT_PREF, ...(p || {}) };
   if (!T[m.lang]) m.lang = DEFAULT_PREF.lang;
-  if (m.theme !== "light" && m.theme !== "dark") m.theme = DEFAULT_PREF.theme;
+  m.theme = "dark";
   return m;
 };
 
@@ -89,15 +328,11 @@ const T = {
     home: "Home",
     features: "Features",
     about: "About",
-    contact: "Contact",
     dash: "Dashboard",
     my: "My Profile",
     edit: "Edit Profile",
     settings: "Settings",
     lang: "Language",
-    theme: "Theme",
-    light: "Light",
-    dark: "Dark",
     logout: "Log out",
     save: "Save Changes",
     login: "Login",
@@ -261,7 +496,8 @@ function Auth({ onLogin }) {
     [f, setF] = useState({}),
     [err, setErr] = useState(""),
     [ok, setOk] = useState(""),
-    [codeLen, setCodeLen] = useState(4);
+    [codeLen, setCodeLen] = useState(4),
+    [showPassword, setShowPassword] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const signup = mode === "signup";
   const forgot = mode === "forgot";
@@ -271,6 +507,7 @@ function Auth({ onLogin }) {
   const swap = (m) => (e) => {
     e.preventDefault();
     setMode(m);
+    setShowPassword(false);
     setErr("");
     setOk("");
     setF({ id: f.id || "" });
@@ -381,12 +618,31 @@ function Auth({ onLogin }) {
       ${!forgot &&
       html`<div>
         <label>${signup ? "Create Password" : reset ? "New Password" : "Password"}</label
-        ><input
-          type="password"
-          value=${f.pw || ""}
-          onInput=${set("pw")}
-          autocomplete=${signup || reset ? "new-password" : "current-password"}
-        />
+        ><div class="password-input-wrap">
+          <input
+            type=${mode === "login" && showPassword ? "text" : "password"}
+            value=${f.pw || ""}
+            onInput=${set("pw")}
+            autocomplete=${signup || reset ? "new-password" : "current-password"}
+          />
+          ${mode === "login" &&
+          html`<button
+            class="password-toggle"
+            type="button"
+            aria-label=${showPassword ? "Hide password" : "Show password"}
+            aria-pressed=${showPassword}
+            onClick=${() => setShowPassword(!showPassword)}
+            onKeyDown=${(e) => e.stopPropagation()}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              ${showPassword
+                ? html`<path d="M3 3l18 18M10.6 10.6a2 2 0 002.8 2.8" />
+                    <path d="M9.9 5.2A10.7 10.7 0 0112 5c5 0 8.5 4.5 9.5 7-.4 1-1.2 2.2-2.3 3.2M6.2 6.2C3.9 7.7 2.8 9.8 2.5 12c.5 1.3 2 3.5 4.5 5a10.5 10.5 0 005 1.2c.8 0 1.5-.1 2.2-.3" />`
+                : html`<path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7z" />
+                    <circle cx="12" cy="12" r="3" />`}
+            </svg>
+          </button>`}
+        </div>
       </div>`}
       ${(signup || reset) &&
       html`<div>
@@ -475,7 +731,7 @@ function ProfileSetup({ user, users, onSave, onLogout }) {
   </div>`;
 }
 
-function ProfileModal({ user, users, pref, setPref, update, onClose, onLogout }) {
+function ProfileModal({ user, users, pref, update, onClose, onLogout }) {
   const t = T[pref.lang];
   const [tab, setTab] = useState("edit"),
     [pic, setPic] = useState(user.pic),
@@ -652,19 +908,6 @@ function ProfileModal({ user, users, pref, setPref, update, onClose, onLogout })
             </div>
           </div>`
         : html`<div>
-            <label>${t.theme}</label>
-            <div class="tabs">
-              ${["light", "dark"].map(
-                (m) =>
-                  html`<button
-                    key=${m}
-                    class=${pref.theme === m ? "on" : ""}
-                    onClick=${() => setPref({ ...pref, theme: m })}
-                  >
-                    ${t[m]}
-                  </button>`,
-              )}
-            </div>
             <button
               class="btn red"
               style=${{ marginTop: 18, width: "100%" }}
@@ -684,7 +927,7 @@ const QUOTES = [
   ["The more that you read, the more things you will know.", "Dr. Seuss"],
 ];
 const QUICK_S = [["🔍", "Find a book", 0], ["📚", "My books", 1], ["🕘", "Reserve", 2], ["💻", "Digital library", 3]];
-const QUICK_A = [["📊", "Dashboard", "dash"], ["📚", "Books", "books"], ["📤", "Issue", "issue"], ["📥", "Return", "return"], ["💳", "Fines", "fines"], ["📜", "History", "history"]];
+const QUICK_A = [["📊", "Dashboard", "dash"], ["📚", "Books", "books"], ["📤", "Issue", "issue"], ["📥", "Return", "return"], ["📚", "AOB", "aob"], ["📜", "History", "history"]];
 const GOAL = 30;
 const dkey = (d) =>
   new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
@@ -802,12 +1045,6 @@ function Home({ t, user, onExplore, storage, setStorage }) {
       </div>
       <${Hub} t=${t} user=${user} admin=${admin} onExplore=${onExplore} storage=${storage} setStorage=${setStorage} />
     </div>
-    <footer id="contact">
-      <b style=${{ color: "#fff" }}>Library Management System</b><br />Smart.
-      Simple. Digital.
-      <hr style=${{ borderColor: "#25324d", margin: "16px 0" }} />
-      © 2026 Library Management System. All rights reserved.
-    </footer>
   </div>`;
 }
 
@@ -1132,7 +1369,7 @@ function NeedModal({ book, user, sent, mode, onClose, onOk }) {
 
 function Back({ onBack }) {
   return html`<button
-    class="back"
+    class="btn back"
     onClick=${() => {
       onBack();
       window.scrollTo(0, 0);
@@ -1299,8 +1536,40 @@ function Feature({
     [mode, setMode] = useState("need"),
     [pdfDownloads, setPdfDownloads] = useState({}),
     [digitalSearch, setDigitalSearch] = useState(""),
-    [digitalFilter, setDigitalFilter] = useState("");
+    [digitalFilter, setDigitalFilter] = useState(""),
+    [showAob, setShowAob] = useState(false),
+    [aobSearch, setAobSearch] = useState(""),
+    [selectedCatalogBook, setSelectedCatalogBook] = useState(null),
+    [aobEntries, setAobEntries] = useState(
+      Array.isArray(storage.aobEntries) ? storage.aobEntries : [],
+    ),
+    [aobLoading, setAobLoading] = useState(false),
+    [aobError, setAobError] = useState("");
   const mine = books.filter((b) => b.by === user.roll);
+  const aobQuery = aobSearch.trim().toLowerCase();
+  const visibleAobEntries = aobEntries.filter((entry) =>
+    [entry.bookName, entry.rackName, entry.currentAddress].some((value) =>
+      String(value || "").toLowerCase().includes(aobQuery),
+    ),
+  );
+  const openAob = async () => {
+    setShowAob(true);
+    setAobSearch("");
+    setAobLoading(true);
+    setAobError("");
+    try {
+      const state = await request("/state");
+      setAobEntries(
+        state.storage && Array.isArray(state.storage.aobEntries)
+          ? state.storage.aobEntries
+          : [],
+      );
+    } catch (error) {
+      setAobError("Could not load AOB information: " + error.message);
+    } finally {
+      setAobLoading(false);
+    }
+  };
   const downloadPdf = async (book) => {
     setPdfDownloads((current) => ({ ...current, [book.id]: { status: "downloading" } }));
     try {
@@ -1382,6 +1651,7 @@ function Feature({
       setSent(false);
       setNeed(null);
       setQ("");
+      setBookFilter("");
       window.scrollTo(0, 0);
     }, 1000); // back to the search page after 1 second
   };
@@ -1398,6 +1668,12 @@ function Feature({
       book: bk ? bk.title : "",
     });
   };
+  const requestBook = (book, requestMode) => {
+    setDone("");
+    setMode(requestMode);
+    setNeed(book);
+    setSelectedCatalogBook(null);
+  };
   let body;
   if (i === 0) {
     const r = books.filter((b) =>
@@ -1405,80 +1681,79 @@ function Feature({
         .toLowerCase()
         .includes(bookFilter.toLowerCase()),
     );
-    body = html`<div>
-      <form
-        class="book-search-form"
-        onSubmit=${(e) => {
-          e.preventDefault();
-          setBookFilter(q.trim());
-        }}
-      >
+    body = html`<div class="book-directory book-directory--admin">
+      <div class="admin-book-directory-heading">
+        <div>
+          <span class="admin-book-eyebrow">LIBRARY CATALOG</span>
+          <h3 class="student-directory-title">Find a Book</h3>
+        </div>
+        <span class="admin-book-count">${r.length} of ${books.length} ${books.length === 1 ? "book" : "books"}</span>
+      </div>
+      <div class="admin-book-search" role="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="10.8" cy="10.8" r="6.8"></circle>
+          <path d="m16 16 5 5"></path>
+        </svg>
         <input
-          placeholder="Search by title or author"
+          type="search"
+          aria-label="Search books by title, author, or category"
+          placeholder="Search for books, authors, or genres..."
           value=${q}
-          onInput=${(e) => setQ(e.target.value)}
+          onInput=${(e) => {
+            setQ(e.target.value);
+            setBookFilter(e.target.value.trim());
+          }}
         />
-        <button class="btn" type="submit">Find</button>
-        <button
-          class="btn book-search-reset"
+        ${q &&
+        html`<button
           type="button"
-          aria-label="Show all books and clear search"
-          title="Show all books"
+          class="admin-book-search-clear"
+          aria-label="Clear book search"
           onClick=${() => {
             setQ("");
             setBookFilter("");
           }}
-        >↻</button>
-      </form>
-      <div style=${{ marginTop: 12 }}>
-        ${r.length
-          ? html`<div class="student-card-grid book-card-grid">
-              ${r.map(
+        >×</button>`}
+      </div>
+      ${r.length
+        ? html`<div class="student-card-grid book-card-grid">
+            ${r.map(
               (b) =>
-                html`<article class="student-card book-card student-book-card" key=${b.id}>
-                  <${BookCover} src=${b.cover} title=${b.title} />
-                  <div class="student-card-details">
-                    <p class="book-card-title"><span>Title:</span> <strong>${b.title}</strong></p>
-                    <p><span>Author:</span> <strong>${b.author}</strong></p>
-                    <p><span>Category:</span> <strong>${b.cat || "-"}</strong></p>
-                    <p><span>Fine per day:</span> <strong>₹${b.fine || 0}</strong></p>
-                    <p>
-                      <span>Availability:</span>
-                      <strong>${cp(b) > 0
+                html`<article class="student-card book-card student-book-card admin-book-card" key=${b.id}>
+                  <div
+                    class="admin-book-open"
+                    role="button"
+                    tabindex="0"
+                    aria-label=${"View details for " + b.title}
+                    onClick=${() => setSelectedCatalogBook(b)}
+                    onKeyDown=${(e) => {
+                      if (e.currentTarget !== e.target) return;
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedCatalogBook(b);
+                      }
+                    }}
+                  >
+                    <${BookCover} src=${b.cover} title=${b.title} />
+                    <div class="student-card-details">
+                      <p class="book-card-title"><span>Title:</span> <strong>${b.title}</strong></p>
+                      <p><span>Author:</span> <strong>${b.author}</strong></p>
+                      <p><span>Category:</span> <strong>${b.cat || "-"}</strong></p>
+                      <p><span>Availability:</span> <strong>${cp(b) > 0
                         ? cp(b) + " " + (cp(b) === 1 ? "copy" : "copies") + " available"
-                        : "Not available"}</strong>
-                    </p>
+                        : "Not available"}</strong></p>
+                    </div>
+                    <span class="admin-book-view-hint">Open book details <span aria-hidden="true">↗</span></span>
                   </div>
                   ${cp(b) > 0
-                    ? html`<button
-                        class="btn"
-                        onClick=${() => {
-                          setDone("");
-                          setMode("need");
-                          setNeed(b);
-                        }}
-                      >
-                        Need
-                      </button>`
-                    : html`<button
-                        class="btn alt"
-                        onClick=${() => {
-                          setDone("");
-                          setMode("issue");
-                          setNeed(b);
-                        }}
-                      >
-                        Issue
-                      </button>`}
+                    ? html`<button class="btn" onClick=${() => requestBook(b, "need")}>Need</button>`
+                    : html`<button class="btn alt" onClick=${() => requestBook(b, "issue")}>Issue</button>`}
                 </article>`,
             )}
-            </div>`
-          : html`<p class="mut">
-              ${books.length
-                ? "No books found."
-                : "No books have been added yet."}
-            </p>`}
-      </div>
+          </div>`
+        : html`<p class="admin-book-empty">${books.length
+            ? "No books match your search."
+            : "No books have been added yet."}</p>`}
     </div>`;
   } else if (i === 1) {
     const myB = bookings.filter((x) => x.roll === user.roll),
@@ -1672,8 +1947,16 @@ function Feature({
   return html`<div class="wrap">
     <${Back} onBack=${onBack} />
     <div class="card">
-      <div class="ic">${f[0]}</div>
-      <h2 style=${{ margin: "10px 0 4px" }}>${f[1]}</h2>
+      <div style=${{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+        <div style=${{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div class="ic">${f[0]}</div>
+          <h2 style=${{ margin: "10px 0 4px" }}>${f[1]}</h2>
+        </div>
+        ${i === 0 &&
+        html`<button class="btn" type="button" onClick=${openAob} disabled=${aobLoading}>
+          ${aobLoading ? "Loading…" : "📚 AOB"}
+        </button>`}
+      </div>
       <div class="mut" style=${{ fontSize: 13, marginBottom: 14 }}>
         ${i === 0 ? "" : f[2]}
       </div>
@@ -1690,6 +1973,104 @@ function Feature({
         setStorage=${setStorage}
       />`}
     </div>
+    ${selectedCatalogBook &&
+    html`<div class="ov admin-book-detail-overlay" onClick=${() => setSelectedCatalogBook(null)}>
+      <section
+        class="admin-book-detail-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="student-book-detail-title"
+        onClick=${(e) => e.stopPropagation()}
+        onKeyDown=${(e) => e.key === "Escape" && setSelectedCatalogBook(null)}
+      >
+        <div class="admin-book-detail-heading">
+          <div>
+            <span class="admin-book-eyebrow">CATALOG RECORD</span>
+            <h2 id="student-book-detail-title">${selectedCatalogBook.title}</h2>
+          </div>
+          <button class="x admin-book-detail-close" aria-label="Close book details" onClick=${() => setSelectedCatalogBook(null)}>×</button>
+        </div>
+        <div class="admin-book-detail-content">
+          <div class="admin-book-detail-cover">
+            <${BookCover} src=${selectedCatalogBook.cover} title=${selectedCatalogBook.title} />
+          </div>
+          <div class="admin-book-detail-info">
+            <p class="admin-book-detail-author">by ${selectedCatalogBook.author}</p>
+            <p class="admin-book-detail-description">Book details and availability in the library catalog.</p>
+            <div class="admin-book-detail-stats">
+              <div><span>Category</span><strong>${selectedCatalogBook.cat || "Uncategorized"}</strong></div>
+              <div><span>Copies available</span><strong>${cp(selectedCatalogBook)} / ${tot(selectedCatalogBook, bookings)}</strong></div>
+              <div><span>Fine per day</span><strong>₹${selectedCatalogBook.fine || 0}</strong></div>
+              <div><span>Status</span><strong>${cp(selectedCatalogBook) > 0 ? "Available" : "Currently unavailable"}</strong></div>
+              <div><span>Digital edition</span><strong>${selectedCatalogBook.pdfId ? "Available" : "Not uploaded"}</strong></div>
+            </div>
+          </div>
+        </div>
+        <div class="admin-book-detail-footer">
+          <span>BOOK ID · ${selectedCatalogBook.id}</span>
+          <div class="student-book-detail-actions">
+            <button class="btn alt" onClick=${() => setSelectedCatalogBook(null)}>Close</button>
+            ${cp(selectedCatalogBook) > 0
+              ? html`<button class="btn" onClick=${() => requestBook(selectedCatalogBook, "need")}>Need</button>`
+              : html`<button class="btn" onClick=${() => requestBook(selectedCatalogBook, "issue")}>Issue</button>`}
+          </div>
+        </div>
+      </section>
+    </div>`}
+    ${showAob &&
+    html`<${Panel}
+      title="AOB Information"
+      className="student-aob-modal"
+      overlayClassName="student-aob-overlay"
+      onClose=${() => setShowAob(false)}
+    >
+      ${aobLoading
+        ? html`<p class="mut">Loading AOB information…</p>`
+        : aobError
+          ? html`<div class="err" role="alert">${aobError}</div>`
+          : aobEntries.length
+        ? html`<div class="student-aob-content">
+            <div class="admin-book-directory-heading">
+              <span class="admin-book-eyebrow">LIBRARY DIRECTORY</span>
+              <span class="admin-book-count">${visibleAobEntries.length} of ${aobEntries.length} entries</span>
+            </div>
+            <div class="admin-book-search" role="search">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="10.8" cy="10.8" r="6.8"></circle>
+                <path d="m16 16 5 5"></path>
+              </svg>
+              <input
+                type="search"
+                aria-label="Search AOB entries by book, rack, or address"
+                placeholder="Search by book, rack, or address..."
+                value=${aobSearch}
+                onInput=${(e) => setAobSearch(e.target.value)}
+              />
+              ${aobSearch &&
+              html`<button
+                type="button"
+                class="admin-book-search-clear"
+                aria-label="Clear AOB search"
+                onClick=${() => setAobSearch("")}
+              >×</button>`}
+            </div>
+            ${visibleAobEntries.length
+              ? html`<div class="student-card-grid aob-entry-grid">
+              ${visibleAobEntries.map(
+              (entry) =>
+                html`<article class="student-card aob-entry-card" key=${entry.id}>
+                  <div class="student-card-details">
+                    <p><span>Book Name:</span> <strong>${entry.bookName}</strong></p>
+                    <p><span>Rack Name:</span> <strong>${entry.rackName}</strong></p>
+                    <p><span>Current Address:</span> <strong>${entry.currentAddress}</strong></p>
+                  </div>
+                </article>`,
+            )}
+            </div>`
+              : html`<p class="admin-book-empty">No AOB entries match your search.</p>`}
+          </div>`
+        : html`<p class="mut">No AOB information is available yet.</p>`}
+    </${Panel}>`}
     ${need &&
     html`<${NeedModal}
       book=${need}
@@ -1718,6 +2099,7 @@ function AdminDash({
   log,
   history,
   onBack,
+  onViewAnalytics,
   storage,
   setStorage,
   onStateVersion,
@@ -1746,12 +2128,37 @@ function AdminDash({
     [studentFilter, setStudentFilter] = useState(""),
     [bookingSearch, setBookingSearch] = useState(""),
     [bookingFilter, setBookingFilter] = useState("");
+  const [catalogSearch, setCatalogSearch] = useState("");
   const [addingBook, setAddingBook] = useState(false);
   const [bookAdded, setBookAdded] = useState(false);
+  const [importingBooks, setImportingBooks] = useState(false);
+  const [bookImportMessage, setBookImportMessage] = useState("");
+  const [bookImportError, setBookImportError] = useState(false);
   const bookAddedTimer = useRef(null);
+  const bookImportInput = useRef(null);
+  const [selectedBookId, setSelectedBookId] = useState(null);
   const [bookCoverUploads, setBookCoverUploads] = useState({});
   const [bookPdfUploads, setBookPdfUploads] = useState({});
+  const [editingBookId, setEditingBookId] = useState(null);
+  const [editPosition, setEditPosition] = useState(null);
+  const [editBookTitle, setEditBookTitle] = useState("");
+  const [editBookAuthor, setEditBookAuthor] = useState("");
+  const [editBookCategory, setEditBookCategory] = useState("");
+  const [editBookAvailable, setEditBookAvailable] = useState("");
+  const [editBookTotal, setEditBookTotal] = useState("");
+  const [editBookFine, setEditBookFine] = useState("");
+  const [editBookEndDate, setEditBookEndDate] = useState("");
+  const [editBookMessage, setEditBookMessage] = useState("");
   useEffect(() => () => window.clearTimeout(bookAddedTimer.current), []);
+  useEffect(() => {
+    if (selectedBookId == null) return;
+    const root = document.documentElement;
+    const previousOverflow = root.style.overflow;
+    root.style.overflow = "hidden";
+    return () => {
+      root.style.overflow = previousOverflow;
+    };
+  }, [selectedBookId]);
   const students = users.filter((u) => u.role === "student");
   const visibleStudents = students.filter((student) =>
     String(student.roll || "").toLowerCase().includes(studentFilter.toLowerCase()),
@@ -1759,6 +2166,13 @@ function AdminDash({
   const visibleBookings = bookings.filter((booking) =>
     String(booking.roll || "").toLowerCase().includes(bookingFilter.toLowerCase()),
   );
+  const catalogQuery = catalogSearch.trim().toLowerCase();
+  const visibleCatalogBooks = books.filter((book) =>
+    [book.title, book.author, book.cat].some((value) =>
+      String(value || "").toLowerCase().includes(catalogQuery),
+    ),
+  );
+  const aobEntries = Array.isArray(storage.aobEntries) ? storage.aobEntries : [];
   // Rolls can be college e-mail addresses (stored lowercase) or upper-case numbers.
   const userOf = (r) =>
     users.find((u) => String(u.roll).toLowerCase() === String(r || "").toLowerCase());
@@ -1771,6 +2185,101 @@ function AdminDash({
     availCopies = books.reduce((s, b) => s + cp(b), 0),
     outCopies = Math.max(0, totalCopies - availCopies);
   const accBook = acc ? books.find((b) => b.id === acc.bookId) : null;
+  const selectedBook = books.find((b) => b.id === selectedBookId);
+  const editingBook = books.find((b) => b.id === editingBookId);
+  const openBookEditor = (book) => {
+    const card = [...document.querySelectorAll(".admin-book-card")].find(
+      (item) => item.dataset.bookId === String(book.id),
+    );
+    const anchor = card || document.querySelector(".admin-book-detail-modal");
+    if (!anchor) {
+      setEditBookMessage("Could not locate this book card to open its editor.");
+      return;
+    }
+    const bounds = anchor.getBoundingClientRect();
+    const width = Math.min(400, window.innerWidth - 24);
+    const height = Math.min(520, window.innerHeight - 24);
+    setEditingBookId(book.id);
+    setEditPosition({
+      top: Math.max(12, Math.min(bounds.top, window.innerHeight - height - 12)),
+      left: Math.max(12, Math.min(bounds.left, window.innerWidth - width - 12)),
+      width,
+    });
+    setEditBookTitle(book.title || "");
+    setEditBookAuthor(book.author || "");
+    setEditBookCategory(book.cat || "");
+    setEditBookAvailable(String(cp(book)));
+    setEditBookTotal(String(tot(book, bookings)));
+    setEditBookFine(String(book.fine ?? 0));
+    setEditBookEndDate(book.endDate || "");
+    setEditBookMessage("");
+  };
+  const closeBookEditor = () => {
+    setEditingBookId(null);
+    setEditPosition(null);
+    setEditBookMessage("");
+  };
+  const saveBookEdits = () => {
+    const title = editBookTitle.trim();
+    const author = editBookAuthor.trim();
+    const available = Number(editBookAvailable);
+    const total = Number(editBookTotal);
+    const fine = Number(editBookFine);
+    if (!title || !author) {
+      setEditBookMessage("Title and author are required.");
+      return;
+    }
+    if (!Number.isFinite(fine) || fine < 0) {
+      setEditBookMessage("Fine per day cannot be negative.");
+      return;
+    }
+    if (!editBookAvailable.trim() || !Number.isInteger(available) || available < 0) {
+      setEditBookMessage("Available copies must be a whole number of zero or more.");
+      return;
+    }
+    if (!Number.isInteger(total) || total < 1) {
+      setEditBookMessage("Total copies must be a whole number of at least one.");
+      return;
+    }
+    const currentBook = books.find((book) => book.id === editingBookId);
+    if (!currentBook) {
+      setEditBookMessage("This book is no longer in the catalog.");
+      return;
+    }
+    const unavailable = Math.max(0, tot(currentBook, bookings) - cp(currentBook));
+    if (available + unavailable > total) {
+      setEditBookMessage(
+        `Total copies must be at least ${available + unavailable} to include available and currently borrowed/reserved copies.`,
+      );
+      return;
+    }
+    setBooks((current) =>
+      current.map((book) =>
+        book.id === editingBookId
+          ? {
+              ...book,
+              title,
+              author,
+              cat: editBookCategory.trim(),
+              copies: available,
+              total,
+              fine,
+              endDate: editBookEndDate,
+            }
+          : book,
+      ),
+    );
+    log("admin", user.name, 'Updated book "' + title + '"', {
+      book: title,
+      author,
+      cat: editBookCategory.trim(),
+      available,
+      total,
+      fine,
+      endDate: editBookEndDate,
+    });
+    closeBookEditor();
+  };
   const submitAccept = () => {
     const k = Math.floor(Number(addN));
     if (!accBook) return setAerr("This book no longer exists in the catalog.");
@@ -1829,6 +2338,7 @@ function AdminDash({
   const titles = {
     dash: "Dashboard",
     books: "Manage Books",
+    aob: "AOB",
     issue: "Issue Book",
     return: "Return Book",
     fines: "Manage Fines & Payments",
@@ -1895,8 +2405,101 @@ function AdminDash({
       }));
     }
   };
+  const importBooksFromPdf = async (e) => {
+    const input = e.currentTarget;
+    const file = input.files && input.files[0];
+    input.value = "";
+    if (!file) return;
+    if (!/\.pdf$/i.test(file.name) && !/pdf/i.test(file.type)) {
+      setBookImportError(true);
+      setBookImportMessage("Please select a PDF file.");
+      return;
+    }
+    if (addingBook || importingBooks) return;
+    setImportingBooks(true);
+    setBookImportError(false);
+    setBookImportMessage("Reading PDF and checking book details…");
+    try {
+      const records = await readBooksFromPdf(file);
+      const usedBookIds = new Set(books.map((book) => String(book.id)));
+      let nextBookId = Date.now();
+      const importedBooks = records.map(({ title, author, cat, cover }) => {
+        while (usedBookIds.has(String(nextBookId))) nextBookId++;
+        const book = {
+          id: nextBookId,
+          title,
+          author,
+          cat,
+          copies: 1,
+          total: 1,
+          endDate: "",
+          fine: 0,
+          cover: cover || "",
+          by: null,
+        };
+        usedBookIds.add(String(nextBookId));
+        nextBookId++;
+        return book;
+      });
+      const coverCount = importedBooks.filter((book) => book.cover).length;
+      const nextBooks = [...books];
+      const existingByKey = new Map();
+      const importKey = (book) =>
+        [book.title, book.author]
+          .map((value) => String(value || "").trim().toLowerCase().replace(/\s+/g, " "))
+          .join("\u0000");
+      nextBooks.forEach((book, index) => {
+        const key = importKey(book);
+        if (!existingByKey.has(key)) existingByKey.set(key, []);
+        existingByKey.get(key).push(index);
+      });
+      let addedCount = 0;
+      let updatedCount = 0;
+      for (const importedBook of importedBooks) {
+        const key = importKey(importedBook);
+        const matchingIndices = existingByKey.get(key);
+        if (matchingIndices) {
+          for (const index of matchingIndices) {
+            nextBooks[index] = {
+              ...nextBooks[index],
+              title: importedBook.title,
+              author: importedBook.author,
+              cat: importedBook.cat,
+              ...(importedBook.cover ? { cover: importedBook.cover } : {}),
+            };
+          }
+          updatedCount++;
+        } else {
+          existingByKey.set(key, [nextBooks.length]);
+          nextBooks.push(importedBook);
+          addedCount++;
+        }
+      }
+      setBooks(nextBooks);
+      log(
+        "admin",
+        user.name,
+        "Imported " + importedBooks.length + " books from PDF",
+        {
+          file: file.name,
+          count: importedBooks.length,
+          covers: coverCount,
+          added: addedCount,
+          updated: updatedCount,
+        },
+      );
+      setBookImportMessage(
+        `Imported ${importedBooks.length} records into Books in Catalog: ${addedCount} added, ${updatedCount} matched and updated, ${coverCount} PDF covers applied. New books start with 1 copy and ₹0/day fine.`,
+      );
+    } catch (error) {
+      setBookImportError(true);
+      setBookImportMessage("Could not import PDF: " + error.message);
+    } finally {
+      setImportingBooks(false);
+    }
+  };
   const add = async () => {
-    if (addingBook) return;
+    if (addingBook || importingBooks) return;
     if (!ti.trim() || !au.trim() || !nc || fn === "")
       return setMsg(
         "Please fill all book details: title, author, copies and fine.",
@@ -2017,6 +2620,30 @@ function AdminDash({
     setFw("");
     setMsg("Fine recorded for " + nameOf(r) + ".");
   };
+  const [aobBookName, setAobBookName] = useState("");
+  const [aobRackName, setAobRackName] = useState("");
+  const [aobCurrentAddress, setAobCurrentAddress] = useState("");
+  const [aobError, setAobError] = useState("");
+  const addAobEntry = (e) => {
+    e.preventDefault();
+    const entry = {
+      id: Date.now(),
+      bookName: aobBookName.trim(),
+      rackName: aobRackName.trim(),
+      currentAddress: aobCurrentAddress.trim(),
+    };
+    if (!entry.bookName || !entry.rackName || !entry.currentAddress) {
+      setAobError("Please fill in the book name, rack name, and current address.");
+      return;
+    }
+    setStorage({ ...storage, aobEntries: [...aobEntries, entry] });
+    log("admin", user.name, 'Added AOB entry for "' + entry.bookName + '"', entry);
+    setAobError("");
+    setAobBookName("");
+    setAobRackName("");
+    setAobCurrentAddress("");
+    setMsg("AOB entry added.");
+  };
   const total = fines.reduce((s, f) => s + f.amount, 0),
     paid = fines.filter((f) => f.paid).reduce((s, f) => s + f.amount, 0);
   const stat = (l, v) =>
@@ -2030,34 +2657,34 @@ function AdminDash({
       <div class="card student-directory">
         <div class="student-directory-header">
           <h3 class="student-directory-title">Registered Students</h3>
-          <form
-            class="student-search-form"
-            onSubmit=${(e) => {
-              e.preventDefault();
-              setStudentFilter(studentSearch.trim().toLowerCase());
-            }}
-          >
+        </div>
+        <div class="admin-book-search" role="search">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="10.8" cy="10.8" r="6.8"></circle>
+              <path d="m16 16 5 5"></path>
+            </svg>
             <input
-              class="student-search"
               type="search"
               aria-label="Search students by roll number"
-              placeholder="Search by roll number"
+              placeholder="Search by student roll number..."
               value=${studentSearch}
-              onInput=${(e) => setStudentSearch(e.target.value)}
+              onInput=${(e) => {
+                setStudentSearch(e.target.value);
+                setStudentFilter(e.target.value.trim().toLowerCase());
+              }}
             />
-            <button class="btn" type="submit">Find</button>
-            <button
-              class="btn alt student-search-reset"
+            ${studentSearch &&
+            html`<button
               type="button"
-              aria-label="Show all students and clear search"
-              title="Show all students"
+              class="admin-book-search-clear"
+              aria-label="Clear student search"
               onClick=${() => {
                 setStudentSearch("");
                 setStudentFilter("");
               }}
-            >↻</button>
-          </form>
-        </div>${students.length
+            >×</button>`}
+        </div>
+        ${students.length
           ? visibleStudents.length
             ? html`<div class="student-card-grid">
               ${visibleStudents.map(
@@ -2085,34 +2712,34 @@ function AdminDash({
       <div class="card booking-directory" style=${{ marginTop: 16 }}>
         <div class="student-directory-header">
           <h3 class="student-directory-title">Booking Confirm Details</h3>
-          <form
-            class="student-search-form"
-            onSubmit=${(e) => {
-              e.preventDefault();
-              setBookingFilter(bookingSearch.trim().toLowerCase());
-            }}
-          >
+        </div>
+        <div class="admin-book-search" role="search">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="10.8" cy="10.8" r="6.8"></circle>
+              <path d="m16 16 5 5"></path>
+            </svg>
             <input
-              class="student-search"
               type="search"
               aria-label="Search bookings by roll number"
-              placeholder="Search by roll number"
+              placeholder="Search bookings by student roll number..."
               value=${bookingSearch}
-              onInput=${(e) => setBookingSearch(e.target.value)}
+              onInput=${(e) => {
+                setBookingSearch(e.target.value);
+                setBookingFilter(e.target.value.trim().toLowerCase());
+              }}
             />
-            <button class="btn" type="submit">Find</button>
-            <button
-              class="btn student-search-reset"
+            ${bookingSearch &&
+            html`<button
               type="button"
-              aria-label="Show all bookings and clear search"
-              title="Show all bookings"
+              class="admin-book-search-clear"
+              aria-label="Clear booking search"
               onClick=${() => {
                 setBookingSearch("");
                 setBookingFilter("");
               }}
-            >↻</button>
-          </form>
-        </div>${bookings.length
+            >×</button>`}
+        </div>
+        ${bookings.length
           ? visibleBookings.length
             ? html`<div class="student-card-grid">
               ${visibleBookings.map((x) => {
@@ -2144,16 +2771,96 @@ function AdminDash({
             </p>`}
       </div>
     </div>`;
+  } else if (page === "aob") {
+    body = html`<div>
+      <form class="card" style=${{ marginBottom: 16 }} onSubmit=${addAobEntry}>
+        <b>Add AOB entry</b>
+        ${aobError && html`<div class="err" role="alert" style=${{ marginTop: 10 }}>${aobError}</div>`}
+        <div class="row" style=${{ marginTop: 10 }}>
+          <div style=${{ flex: 1, minWidth: 180 }}>
+            <label for="aob-book-name">Book Name</label>
+            <input
+              id="aob-book-name"
+              placeholder="Enter book name"
+              value=${aobBookName}
+              onInput=${(e) => setAobBookName(e.target.value)}
+              required
+            />
+          </div>
+          <div style=${{ flex: 1, minWidth: 180 }}>
+            <label for="aob-rack-name">Rack Name</label>
+            <input
+              id="aob-rack-name"
+              placeholder="Enter rack name"
+              value=${aobRackName}
+              onInput=${(e) => setAobRackName(e.target.value)}
+              required
+            />
+          </div>
+          <div style=${{ flex: 1, minWidth: 180 }}>
+            <label for="aob-current-address">Current Address</label>
+            <input
+              id="aob-current-address"
+              placeholder="Enter current address"
+              value=${aobCurrentAddress}
+              onInput=${(e) => setAobCurrentAddress(e.target.value)}
+              required
+            />
+          </div>
+        </div>
+        <button class="btn" type="submit" style=${{ marginTop: 14 }}>Add</button>
+      </form>
+      <div class="card">
+        <b>AOB Entries</b>
+        ${aobEntries.length
+          ? html`<div class="student-card-grid" style=${{ marginTop: 12 }}>
+              ${aobEntries.map(
+                (entry) =>
+                  html`<article class="student-card" key=${entry.id}>
+                    <div class="student-card-details">
+                      <p><span>Book Name:</span> <strong>${entry.bookName}</strong></p>
+                      <p><span>Rack Name:</span> <strong>${entry.rackName}</strong></p>
+                      <p><span>Current Address:</span> <strong>${entry.currentAddress}</strong></p>
+                    </div>
+                  </article>`,
+              )}
+            </div>`
+          : html`<p class="mut" style=${{ marginTop: 10 }}>No AOB entries have been added yet.</p>`}
+      </div>
+    </div>`;
   } else if (page === "books") {
     body = html`<div>
-      <div class="card" style=${{ marginBottom: 16 }}>
-        <b>Add a book</b>
+      <div style=${{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
+        <input
+          ref=${bookImportInput}
+          type="file"
+          accept=".pdf,application/pdf"
+          hidden
+          disabled=${addingBook || importingBooks}
+          onChange=${importBooksFromPdf}
+        />
+        <button
+          class="btn"
+          type="button"
+          disabled=${addingBook || importingBooks}
+          onClick=${() => bookImportInput.current && bookImportInput.current.click()}
+        >
+          ${importingBooks ? "Reading PDF…" : "Upload PDF"}
+        </button>
+      </div>
+      ${bookImportMessage &&
+      html`<p
+        class=${bookImportError ? "err book-import-status" : importingBooks ? "mut book-import-status" : "ok book-import-status"}
+        role=${bookImportError ? "alert" : "status"}
+      >${bookImportMessage}</p>`}
+      <div class="card admin-book-form" style=${{ marginBottom: 16 }}>
+        <div class="book-import-divider"><span>OR ADD ONE BOOK MANUALLY</span></div>
         <div class="row" style=${{ marginTop: 4 }}>
           <div style=${{ flex: 1, minWidth: 150 }}>
             <label>Book Title</label
             ><input
               placeholder="Title"
-              disabled=${addingBook}
+              disabled=${addingBook || importingBooks}
               value=${ti}
               onInput=${(e) => setTi(e.target.value)}
             />
@@ -2162,7 +2869,7 @@ function AdminDash({
             <label>Author</label
             ><input
               placeholder="Author"
-              disabled=${addingBook}
+              disabled=${addingBook || importingBooks}
               value=${au}
               onInput=${(e) => setAu(e.target.value)}
             />
@@ -2171,7 +2878,7 @@ function AdminDash({
             <label>Category</label
             ><input
               placeholder="Category"
-              disabled=${addingBook}
+              disabled=${addingBook || importingBooks}
               value=${cat}
               onInput=${(e) => setCat(e.target.value)}
             />
@@ -2182,7 +2889,7 @@ function AdminDash({
               type="number"
               min="1"
               placeholder="e.g. 5"
-              disabled=${addingBook}
+              disabled=${addingBook || importingBooks}
               value=${nc}
               onInput=${(e) => setNc(e.target.value)}
             />
@@ -2193,14 +2900,14 @@ function AdminDash({
               type="number"
               min="0"
               placeholder="e.g. 5"
-              disabled=${addingBook}
+              disabled=${addingBook || importingBooks}
               value=${fn}
               onInput=${(e) => setFn(e.target.value)}
             />
           </div>
           <div class="book-cover-upload">
             <label>Upload Book Cover Page</label>
-            <input type="file" accept="image/*" disabled=${addingBook} onChange=${selectCover} />
+            <input type="file" accept="image/*" disabled=${addingBook || importingBooks} onChange=${selectCover} />
             <small class="mut">Entire cover is fitted into a high-resolution square without cropping.</small>
             ${coverMessage && html`<small class=${coverError ? "err" : "ok"}>${coverMessage}</small>`}
             ${cover &&
@@ -2209,57 +2916,117 @@ function AdminDash({
             </div>`}
           </div>
         </div>
-        <button class="btn" style=${{ marginTop: 14 }} onClick=${add} disabled=${addingBook}>
+        <button class="btn" style=${{ marginTop: 14 }} onClick=${add} disabled=${addingBook || importingBooks}>
           Add Book
         </button>
       </div>
-      <div class="card book-directory">
-        <h3 class="student-directory-title">Books in Catalog</h3>
+      <div class="card book-directory book-directory--admin">
+        <div class="admin-book-directory-heading">
+          <div>
+            <span class="admin-book-eyebrow">LIBRARY CATALOG</span>
+            <h3 class="student-directory-title">Books in Catalog</h3>
+          </div>
+          <span class="admin-book-count">${books.length} ${books.length === 1 ? "book" : "books"}</span>
+        </div>
+        <div class="admin-book-search" role="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="10.8" cy="10.8" r="6.8"></circle>
+            <path d="m16 16 5 5"></path>
+          </svg>
+          <input
+            type="search"
+            aria-label="Search catalog by book title, author, or category"
+            placeholder="Search for books, authors, or genres..."
+            value=${catalogSearch}
+            onInput=${(e) => setCatalogSearch(e.target.value)}
+          />
+          ${catalogSearch &&
+          html`<button
+            type="button"
+            class="admin-book-search-clear"
+            aria-label="Clear catalog search"
+            onClick=${() => setCatalogSearch("")}
+          >×</button>`}
+        </div>
         ${books.length
-          ? html`<div class="student-card-grid book-card-grid">
-              ${books.map(
+          ? visibleCatalogBooks.length
+            ? html`<div class="student-card-grid book-card-grid">
+              ${visibleCatalogBooks.map(
                 (b) =>
-                  html`<article class="student-card book-card" key=${b.id}>
-                    <${BookCover} src=${b.cover} title=${b.title} />
-                    ${!b.cover &&
-                    html`<div class="book-card-cover-upload">
-                      <label>Upload cover page</label>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        disabled=${bookCoverUploads[b.id]?.status === "uploading"}
-                        onChange=${(e) => uploadBookCover(b, e)}
-                      />
-                      <small class=${bookCoverUploads[b.id]?.status === "error" ? "err" : "mut"}>
-                        ${bookCoverUploads[b.id]?.status === "uploading"
-                          ? "Preparing cover…"
-                          : bookCoverUploads[b.id]?.message || "Select an image to add a cover."}
-                      </small>
-                    </div>`}
-                    ${b.pdfId
-                      ? html`<small class="ok">PDF uploaded and available in Digital Library.</small>`
-                      : html`<div class="book-card-cover-upload">
-                          <label>Upload Digital Book PDF</label>
-                          <input
-                            type="file"
-                            accept="application/pdf,.pdf"
-                            disabled=${bookPdfUploads[b.id]?.status === "uploading"}
-                            onChange=${(e) => uploadBookDigitalCopy(b, e)}
-                          />
-                          <small class=${bookPdfUploads[b.id]?.status === "error" ? "err" : "mut"}>
-                            ${bookPdfUploads[b.id]?.status === "uploading"
-                              ? "Uploading PDF…"
-                              : bookPdfUploads[b.id]?.message || "Select a PDF file."}
-                          </small>
-                        </div>`}
-                    <div class="student-card-details">
-                      <p class="book-card-title"><span>Title:</span> <strong>${b.title}</strong></p>
-                      <p><span>Author:</span> <strong>${b.author}</strong></p>
-                      <p><span>Category:</span> <strong>${b.cat || "-"}</strong></p>
-                      <p><span>Available / Total:</span> <strong>${cp(b)} / ${tot(b, bookings)}</strong></p>
-                      <p><span>Fine per day:</span> <strong>₹${b.fine || 0}</strong></p>
-                      <p><span>Status:</span> <strong>${b.by ? "Issued to " + b.by : "Available"}</strong></p>
+                  html`<article class="student-card book-card admin-book-card" key=${b.id} data-book-id=${String(b.id)}>
+                    <button
+                      type="button"
+                      class="admin-book-edit"
+                      aria-label=${"Edit " + b.title}
+                      title="Edit book information"
+                      onClick=${(e) => {
+                        e.stopPropagation();
+                        setSelectedBookId(b.id);
+                      }}
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M12 20h9"></path>
+                        <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z"></path>
+                      </svg>
+                    </button>
+                    <div
+                      class="admin-book-open"
+                      role="button"
+                      tabindex="0"
+                      aria-label=${"View details for " + b.title}
+                      onClick=${() => setSelectedBookId(b.id)}
+                      onKeyDown=${(e) => {
+                        if (e.currentTarget !== e.target) return;
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setSelectedBookId(b.id);
+                        }
+                      }}
+                    >
+                      <${BookCover} src=${b.cover} title=${b.title} />
+                      <div class="student-card-details">
+                        <p class="book-card-title"><span>Title:</span> <strong>${b.title}</strong></p>
+                        <p><span>Author:</span> <strong>${b.author}</strong></p>
+                        <p><span>Category:</span> <strong>${b.cat || "-"}</strong></p>
+                        <p><span>Available / Total:</span> <strong>${cp(b)} / ${tot(b, bookings)}</strong></p>
+                      </div>
+                      <span class="admin-book-view-hint">Open book details <span aria-hidden="true">↗</span></span>
                     </div>
+                    <details class="admin-book-file-actions">
+                      <summary>Manage cover and PDF</summary>
+                      ${b.cover
+                        ? html`<small class="admin-book-file-status">Cover uploaded.</small>`
+                        : html`<div class="book-card-cover-upload">
+                            <label>Upload cover page</label>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              disabled=${bookCoverUploads[b.id]?.status === "uploading"}
+                              onChange=${(e) => uploadBookCover(b, e)}
+                            />
+                            <small class=${bookCoverUploads[b.id]?.status === "error" ? "err" : "mut"}>
+                              ${bookCoverUploads[b.id]?.status === "uploading"
+                                ? "Preparing cover…"
+                                : bookCoverUploads[b.id]?.message || "Select an image to add a cover."}
+                            </small>
+                          </div>`}
+                      ${b.pdfId
+                        ? html`<small class="ok">PDF uploaded and available in Digital Library.</small>`
+                        : html`<div class="book-card-cover-upload">
+                            <label>Upload Digital Book PDF</label>
+                            <input
+                              type="file"
+                              accept="application/pdf,.pdf"
+                              disabled=${bookPdfUploads[b.id]?.status === "uploading"}
+                              onChange=${(e) => uploadBookDigitalCopy(b, e)}
+                            />
+                            <small class=${bookPdfUploads[b.id]?.status === "error" ? "err" : "mut"}>
+                              ${bookPdfUploads[b.id]?.status === "uploading"
+                                ? "Uploading PDF…"
+                                : bookPdfUploads[b.id]?.message || "Select a PDF file."}
+                            </small>
+                          </div>`}
+                    </details>
                     <button
                       class="btn alt"
                       onClick=${() => {
@@ -2274,7 +3041,8 @@ function AdminDash({
                   </article>`,
               )}
             </div>`
-          : html`<p class="mut" style=${{ marginTop: 10 }}>No books have been added yet.</p>`}
+            : html`<p class="admin-book-empty">No books match “${catalogSearch}”.</p>`
+          : html`<p class="admin-book-empty">No books have been added yet.</p>`}
       </div>
     </div>`;
   } else if (page === "issue") {
@@ -2623,11 +3391,85 @@ function AdminDash({
       </div>
     </div>`;
   }
-  return html`<div class="wrap">
+  return html`<div class=${page === "dash" ? "wrap admin-dashboard" : "wrap"}>
     <${Back} onBack=${onBack} />
-    <h2 style=${{ margin: "0 0 14px" }}>${titles[page] || "Dashboard"}</h2>
+    <div class="admin-dashboard-page-header">
+      <h2>${titles[page] || "Dashboard"}</h2>
+      ${page === "dash" &&
+      html`<div class="admin-dashboard-header-actions">
+        <input
+          ref=${bookImportInput}
+          type="file"
+          accept=".pdf,application/pdf"
+          hidden
+          disabled=${addingBook || importingBooks}
+          onChange=${importBooksFromPdf}
+        />
+        <button
+          class="btn"
+          type="button"
+          disabled=${addingBook || importingBooks}
+          onClick=${() => bookImportInput.current && bookImportInput.current.click()}
+        >
+          ${importingBooks ? "Reading PDF…" : "Upload PDF"}
+        </button>
+        <button class="btn" type="button" onClick=${onViewAnalytics}>
+          📊 View Analytics
+        </button>
+      </div>`}
+    </div>
+    ${page === "dash" && bookImportMessage &&
+    html`<p
+      class=${bookImportError ? "err book-import-status" : importingBooks ? "mut book-import-status" : "ok book-import-status"}
+      role=${bookImportError ? "alert" : "status"}
+    >${bookImportMessage}</p>`}
     ${msg && html`<div class="ok" style=${{ marginBottom: 10 }}>${msg}</div>`}
     ${body}
+    ${editingBook && editPosition &&
+    ReactDOM.createPortal(
+    html`<section
+      class="admin-book-edit-floating"
+      style=${{
+        top: editPosition.top,
+        left: editPosition.left,
+        width: editPosition.width,
+      }}
+      role="dialog"
+      aria-modal="false"
+      aria-labelledby="admin-book-edit-title"
+      onKeyDown=${(e) => e.key === "Escape" && closeBookEditor()}
+    >
+      <div class="admin-book-edit-floating-heading">
+        <div>
+          <span class="admin-book-eyebrow">EDIT CATALOG RECORD</span>
+          <h2 id="admin-book-edit-title">${editingBook.title}</h2>
+        </div>
+        <button class="x" aria-label="Close edit form" onClick=${closeBookEditor}>×</button>
+      </div>
+      <div class="admin-book-inline-edit">
+        <label for=${"edit-book-title-" + editingBook.id}>Book title</label>
+        <input id=${"edit-book-title-" + editingBook.id} value=${editBookTitle} onInput=${(e) => setEditBookTitle(e.target.value)} />
+        <label for=${"edit-book-author-" + editingBook.id}>Author</label>
+        <input id=${"edit-book-author-" + editingBook.id} value=${editBookAuthor} onInput=${(e) => setEditBookAuthor(e.target.value)} />
+        <label for=${"edit-book-category-" + editingBook.id}>Category</label>
+        <input id=${"edit-book-category-" + editingBook.id} value=${editBookCategory} onInput=${(e) => setEditBookCategory(e.target.value)} />
+        <label for=${"edit-book-available-" + editingBook.id}>Available copies</label>
+        <input id=${"edit-book-available-" + editingBook.id} type="number" min="0" step="1" value=${editBookAvailable} onInput=${(e) => setEditBookAvailable(e.target.value)} />
+        <label for=${"edit-book-total-" + editingBook.id}>Total copies</label>
+        <input id=${"edit-book-total-" + editingBook.id} type="number" min="1" step="1" value=${editBookTotal} onInput=${(e) => setEditBookTotal(e.target.value)} />
+        <label for=${"edit-book-fine-" + editingBook.id}>Fine per day (₹)</label>
+        <input id=${"edit-book-fine-" + editingBook.id} type="number" min="0" value=${editBookFine} onInput=${(e) => setEditBookFine(e.target.value)} />
+        <label for=${"edit-book-end-date-" + editingBook.id}>Available until</label>
+        <input id=${"edit-book-end-date-" + editingBook.id} type="date" value=${editBookEndDate} onInput=${(e) => setEditBookEndDate(e.target.value)} />
+        ${editBookMessage && html`<p class="err" role="alert">${editBookMessage}</p>`}
+        <div class="admin-book-inline-edit-actions">
+          <button class="btn alt" type="button" onClick=${closeBookEditor}>Cancel</button>
+          <button class="btn" type="button" onClick=${saveBookEdits}>Save changes</button>
+        </div>
+      </div>
+    </section>`,
+    document.body,
+    )}
     ${acc &&
     html`<div class="ov" onClick=${() => setAcc(null)}>
       <div class="modal" onClick=${(e) => e.stopPropagation()}>
@@ -2664,6 +3506,58 @@ function AdminDash({
         </div>
       </div>
     </div>`}
+    ${selectedBook &&
+    ReactDOM.createPortal(
+    html`<div class="ov admin-book-detail-overlay" onClick=${() => setSelectedBookId(null)}>
+      <section
+        class="admin-book-detail-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="admin-book-detail-title"
+        onClick=${(e) => e.stopPropagation()}
+        onKeyDown=${(e) => e.key === "Escape" && setSelectedBookId(null)}
+      >
+        <div class="admin-book-detail-heading">
+          <div>
+            <span class="admin-book-eyebrow">CATALOG RECORD</span>
+            <h2 id="admin-book-detail-title">${selectedBook.title}</h2>
+          </div>
+          <button class="x admin-book-detail-close" aria-label="Close book details" onClick=${() => setSelectedBookId(null)}>×</button>
+        </div>
+        <div class="admin-book-detail-content">
+          <div class="admin-book-detail-cover">
+            <${BookCover} src=${selectedBook.cover} title=${selectedBook.title} />
+          </div>
+          <div class="admin-book-detail-info">
+            <p class="admin-book-detail-author">by ${selectedBook.author}</p>
+            <p class="admin-book-detail-description">Explore the catalog record and availability for this title.</p>
+            <div class="admin-book-detail-stats">
+              <div><span>Category</span><strong>${selectedBook.cat || "Uncategorized"}</strong></div>
+              <div><span>Copies available</span><strong>${cp(selectedBook)} / ${tot(selectedBook, bookings)}</strong></div>
+              <div><span>Fine per day</span><strong>₹${selectedBook.fine || 0}</strong></div>
+              <div><span>Status</span><strong>${selectedBook.by ? "Currently issued" : "Available"}</strong></div>
+              <div><span>Digital edition</span><strong>${selectedBook.pdfId ? "Available" : "Not uploaded"}</strong></div>
+              ${selectedBook.endDate && html`<div><span>Available until</span><strong>${fd(selectedBook.endDate)}</strong></div>`}
+            </div>
+          </div>
+        </div>
+        <div class="admin-book-detail-footer">
+          <span>BOOK ID · ${selectedBook.id}</span>
+          <div class="admin-book-detail-actions">
+            <button
+              class="btn alt"
+              onClick=${() => {
+                openBookEditor(selectedBook);
+                setSelectedBookId(null);
+              }}
+            >Edit information</button>
+            <button class="btn alt" onClick=${() => setSelectedBookId(null)}>Close details</button>
+          </div>
+        </div>
+      </section>
+    </div>`,
+    document.body,
+    )}
     ${addingBook &&
     ReactDOM.createPortal(
       html`<div class="book-feedback-overlay" role="status" aria-live="polite">
@@ -2690,10 +3584,11 @@ function AdminDash({
 function getNotes(user, issues, fines, books, bookings) {
   const td = today(),
     out = [];
-  const add = (x) => {
+  const add = (x, source) => {
     if (!x.due || x.due > td) return;
     const late = x.due < td;
     out.push({
+      id: source + ":" + String(x.id ?? x.bookId ?? x.title),
       ic: "📚",
       urgent: 1,
       tx:
@@ -2703,14 +3598,14 @@ function getNotes(user, issues, fines, books, bookings) {
         (late ? "it was due on " + fd(x.due) : "0 days left, due today"),
     });
   };
-  bookings.filter((x) => x.roll === user.roll).forEach(add);
-  issues.filter((x) => x.roll === user.roll && x.accepted).forEach(add);
+  bookings.filter((x) => x.roll === user.roll).forEach((x) => add(x, "booking"));
+  issues.filter((x) => x.roll === user.roll && x.accepted).forEach((x) => add(x, "issue"));
   return out;
 }
 
-function Panel({ title, onClose, children }) {
-  return html`<div class="ov" onClick=${onClose}>
-    <div class="modal" onClick=${(e) => e.stopPropagation()}>
+function Panel({ title, onClose, children, className = "", overlayClassName = "" }) {
+  return html`<div class=${"ov " + overlayClassName} onClick=${onClose}>
+    <div class=${"modal " + className} onClick=${(e) => e.stopPropagation()}>
       <div class="mh">
         <b>${title}</b><button class="x" onClick=${onClose}>×</button>
       </div>
@@ -2719,56 +3614,121 @@ function Panel({ title, onClose, children }) {
   </div>`;
 }
 
-function NotifBody({ notes }) {
+function NotifBody({ notes, onDismiss }) {
   return notes.length
     ? html`<div>
         ${notes.map(
-          (n, i) =>
-            html`<div class="li" key=${i}>
+          (n) =>
+            html`<div class="li" key=${n.id}>
               <span style=${{ display: "flex", gap: 10, alignItems: "center" }}
                 ><span class="ic">${n.ic}</span><span>${n.tx}</span></span
               >
+              <button
+                type="button"
+                class="notification-dismiss"
+                aria-label=${"Dismiss notification: " + n.tx}
+                title="Dismiss notification"
+                onClick=${() => onDismiss(n.id)}
+              >×</button>
             </div>`,
         )}
       </div>`
     : html`<p class="mut">No notifications right now.</p>`;
 }
 
-function ViewBody({ user, users, books, issues, fines }) {
+function ViewBody({ user, users, books, issues, fines, onClose }) {
   const admin = user.role === "admin";
   const unpaid = fines.filter((f) => !f.paid && (admin || f.roll === user.roll));
   const owed = unpaid.reduce((s, f) => s + Number(f.amount || 0), 0);
+  const paidFines = fines.filter((f) => f.paid).reduce((sum, fine) => sum + Number(fine.amount || 0), 0);
   const mine = books.filter((b) => b.by === user.roll);
   const totalBookCount = books.reduce((sum, book) => sum + (book.total ?? cp(book)), 0);
-  const tiles = admin
-    ? [
-        ["📚", totalBookCount, "Total Books"],
-        ["🎓", users.filter((u) => u.role !== "admin").length, "Students"],
-        ["📤", issues.filter((x) => x.accepted).length, "Issued"],
-        ["🕘", issues.filter((x) => !x.accepted).length, "Pending requests"],
-        ["💳", "₹" + owed, "Unpaid fines"],
-      ]
-    : [
-        ["📚", books.length, "Books in catalog"],
-        ["✅", books.filter((b) => cp(b) > 0).length, "Available now"],
-        ["📖", mine.length + issues.filter((x) => x.roll === user.roll && x.accepted).length, "Borrowed by me"],
-        ["💳", "₹" + owed, "My unpaid fines"],
-      ];
-  return html`<div>
-    <div class="vgrid">
-      ${tiles.map(
-        (x) =>
-          html`<div class="vt" key=${x[2]}>
-            <span>${x[0]}</span><b>${x[1]}</b><small>${x[2]}</small>
-          </div>`,
-      )}
-    </div>
+  const activity = [
+    ["Total books", totalBookCount],
+    ["Students", users.filter((u) => u.role !== "admin").length],
+    ["Issued", issues.filter((x) => x.accepted).length],
+    ["Pending requests", issues.filter((x) => !x.accepted).length],
+  ];
+  const activityMax = Math.max(...activity.map(([, value]) => value), 1);
+  const fineTotal = owed + paidFines;
+  const tiles = [
+    ["📚", books.length, "Books in catalog"],
+    ["✅", books.filter((b) => cp(b) > 0).length, "Available now"],
+    ["📖", mine.length + issues.filter((x) => x.roll === user.roll && x.accepted).length, "Borrowed by me"],
+    ["💳", "₹" + owed, "My unpaid fines"],
+  ];
+  return html`<div class=${admin ? "admin-analytics-content" : ""}>
+    ${admin &&
+    html`<p class="admin-book-detail-description">
+      Live library activity and fine collection at a glance.
+    </p>`}
+    ${admin
+      ? html`<div class="analytics-charts">
+          <section class="analytics-chart" aria-labelledby="analytics-activity-title">
+            <h3 id="analytics-activity-title">Library activity</h3>
+            <div class="analytics-bar-chart">
+              ${activity.map(
+                ([label, value]) => html`<div class="analytics-bar-row" key=${label}>
+                  <div class="analytics-bar-label"><span>${label}</span><b>${value}</b></div>
+                  <div
+                    class="analytics-bar-track"
+                    role="meter"
+                    aria-label=${label}
+                    aria-valuemin="0"
+                    aria-valuemax=${activityMax}
+                    aria-valuenow=${value}
+                    aria-valuetext=${`${value} ${label}`}
+                  >
+                    <div class="analytics-bar-fill" style=${{ width: `${(value / activityMax) * 100}%` }}></div>
+                  </div>
+                </div>`,
+              )}
+            </div>
+          </section>
+          <section class="analytics-chart" aria-labelledby="analytics-fines-title">
+            <h3 id="analytics-fines-title">Fine collection</h3>
+            ${fineTotal > 0
+              ? html`<div
+                  class="analytics-fine-chart"
+                  role="img"
+                  aria-label=${`Paid fines ₹${paidFines}; unpaid fines ₹${owed}`}
+                >
+                  <div
+                    class="analytics-fine-paid"
+                    style=${{ width: `${(paidFines / fineTotal) * 100}%` }}
+                  ></div>
+                  <div
+                    class="analytics-fine-unpaid"
+                    style=${{ width: `${(owed / fineTotal) * 100}%` }}
+                  ></div>
+                </div>`
+              : html`<p class="analytics-no-data">No fine records to chart.</p>`}
+            <div class="analytics-fine-legend">
+              <span><i class="analytics-legend-paid"></i>Paid <b>₹${paidFines}</b></span>
+              <span><i class="analytics-legend-unpaid"></i>Unpaid <b>₹${owed}</b></span>
+            </div>
+            <p class="analytics-fine-total">Total fines <b>₹${fineTotal}</b></p>
+          </section>
+        </div>`
+      : html`<div class="vgrid">
+          ${tiles.map(
+            (x) =>
+              html`<div class="vt" key=${x[2]}>
+                <span>${x[0]}</span><b>${x[1]}</b><small>${x[2]}</small>
+              </div>`,
+          )}
+        </div>`}
     ${!admin &&
     html`<div style=${{ marginTop: 14 }}>
       <b style=${{ fontSize: 13 }}>My borrowed books</b>
       ${mine.length
         ? mine.map((b) => html`<div class="li" key=${b.id}>${b.title}</div>`)
         : html`<p class="mut" style=${{ fontSize: 13 }}>No borrowed books yet.</p>`}
+    </div>`}
+    ${admin &&
+    html`<div class="admin-book-detail-footer">
+      <span>LIVE LIBRARY OVERVIEW</span>
+      <button class="btn alt" onClick=${onClose}>Close Analytics</button>
     </div>`}
   </div>`;
 }
@@ -2829,7 +3789,7 @@ function App() {
   const [users, setUsers] = useState([]),
     [books, setBooks] = useState(SEED),
     [me, setMe] = useState(null),
-    [pref, setPref] = useState({ lang: "en", theme: "light" });
+    [pref, setPref] = useState({ lang: "en", theme: "dark" });
   const [starting, setStarting] = useState(true);
   const [pageLoading, setPageLoading] = useState(false);
   const [view, setView] = useState("home"),
@@ -2999,8 +3959,40 @@ function App() {
         }
       }}
     />`;
-  const notes = getNotes(user, issues, fines, books, bookings),
-    urgent = notes.filter((n) => n.urgent).length;
+  const notificationDismissals =
+    storage.notificationDismissals &&
+    typeof storage.notificationDismissals === "object" &&
+    !Array.isArray(storage.notificationDismissals)
+      ? storage.notificationDismissals
+      : {};
+  const dismissedNotifications = Array.isArray(notificationDismissals[user.roll])
+    ? notificationDismissals[user.roll]
+    : [];
+  const notes = getNotes(user, issues, fines, books, bookings).filter(
+    (note) => !dismissedNotifications.includes(note.id),
+  );
+  const urgent = notes.filter((n) => n.urgent).length;
+  const dismissNotification = (id) => {
+    setStorage((current) => {
+      const currentDismissals =
+        current.notificationDismissals &&
+        typeof current.notificationDismissals === "object" &&
+        !Array.isArray(current.notificationDismissals)
+          ? current.notificationDismissals
+          : {};
+      const userDismissals = Array.isArray(currentDismissals[user.roll])
+        ? currentDismissals[user.roll]
+        : [];
+      if (userDismissals.includes(id)) return current;
+      return {
+        ...current,
+        notificationDismissals: {
+          ...currentDismissals,
+          [user.roll]: [...userDismissals, id],
+        },
+      };
+    });
+  };
   const go = (id) => {
     setView("home");
     setTimeout(() => {
@@ -3027,7 +4019,6 @@ function App() {
       </div>
       <div class="links">
         <a onClick=${() => go("home")}>${t.home}</a
-        ><a onClick=${() => go("contact")}>${t.contact}</a
         ><a
           class=${view === "dash" || view === "adm" ? "on" : ""}
           onClick=${() => {
@@ -3140,6 +4131,7 @@ function App() {
               onStateVersion=${(version) => {
                 versionRef.current = version;
               }}
+              onViewAnalytics=${() => setPan("view")}
               onBack=${() => setView("home")}
             />`
           : html`<${Dashboard}
@@ -3152,16 +4144,21 @@ function App() {
             />`}
     ${pan === "notif" &&
     html`<${Panel} title="Notifications" onClose=${() => setPan(null)}
-      ><${NotifBody} notes=${notes}
+      ><${NotifBody} notes=${notes} onDismiss=${dismissNotification}
     /></${Panel}>`}
     ${pan === "view" &&
-    html`<${Panel} title="Quick view" onClose=${() => setPan(null)}
+    html`<${Panel}
+      title="Library Analytics"
+      className="admin-book-detail-modal admin-analytics-modal"
+      overlayClassName="admin-book-detail-overlay"
+      onClose=${() => setPan(null)}
       ><${ViewBody}
         user=${user}
         users=${users}
         books=${books}
         issues=${issues}
         fines=${fines}
+        onClose=${() => setPan(null)}
     /></${Panel}>`}
     ${user.role !== "admin" &&
     (!user.email || !user.year || !user.dept) &&
@@ -3184,7 +4181,6 @@ function App() {
       user=${user}
       users=${users}
       pref=${pref}
-      setPref=${setPref}
       update=${(p, pwChanged) => {
         setUsers(users.map((u) => (u.roll === me ? { ...u, ...p } : u)));
         log(
