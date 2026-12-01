@@ -5,15 +5,9 @@ const crypto = require("crypto");
 const { Transform } = require("stream");
 const { pipeline } = require("stream/promises");
 require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
-const useWindowsAuth = process.env.MSSQL_WINDOWS_AUTH === "true";
-if (useWindowsAuth && process.env.VERCEL) {
-  throw new Error("Windows Authentication (msnodesqlv8) is not supported on Vercel. Use MSSQL_WINDOWS_AUTH=false and SQL authentication.");
-}
-const sql = useWindowsAuth ? require("mssql/msnodesqlv8") : require("mssql");
+const { initializeDatabase, loadState, saveState } = require("./database");
 const bcrypt = require("bcryptjs");
 const PORT = process.env.PORT || 3000;
-const mssqlServer = process.env.MSSQL_SERVER || "localhost";
-const mssqlInstance = process.env.MSSQL_INSTANCE_NAME;
 const BCRYPT_ROUNDS = 12;
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
 const BOOK_PDF_DIR = path.join(__dirname, "uploads", "book-pdfs");
@@ -40,33 +34,6 @@ const EMPTY_STATE = {
 };
 const LIST_KEYS = ["users", "books", "fines", "bookings", "issues", "history"];
 const OBJECT_KEYS = ["preferences", "storage"];
-
-const poolPromise = sql.connect({
-  server: useWindowsAuth && mssqlInstance
-    ? `${mssqlServer}\\${mssqlInstance}`
-    : mssqlServer,
-  database: process.env.MSSQL_DATABASE || "library_management",
-  ...(useWindowsAuth
-    ? { driver: "ODBC Driver 18 for SQL Server" }
-    : {
-        ...(process.env.MSSQL_PORT
-          ? { port: Number(process.env.MSSQL_PORT) }
-          : {}),
-        user: process.env.MSSQL_USER || "sa",
-        password: process.env.MSSQL_PASSWORD || "",
-      }),
-  options: {
-    encrypt: process.env.MSSQL_ENCRYPT === "true",
-    trustServerCertificate:
-      process.env.MSSQL_TRUST_SERVER_CERTIFICATE !== "false",
-    ...(useWindowsAuth
-      ? { trustedConnection: true }
-      : mssqlInstance
-        ? { instanceName: mssqlInstance }
-        : {}),
-  },
-  pool: { max: 10, min: 0, idleTimeoutMillis: 30000 },
-});
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -124,48 +91,6 @@ function sanitizeState(state) {
     fines: (state.fines || []).filter((fine) => fine && rolls.has(lower(fine.roll)) && Number(fine.amount) > 0),
     bookings: (state.bookings || []).filter(linked),
     issues: (state.issues || []).filter(linked),
-  };
-}
-
-// The SQL copy of the data is split by role: students and admins have their own
-// tables. Books, fines, bookings and issues only ever point at students, so rows
-// that point at an admin (or at nobody) are left out of the SQL copy. The saved
-// app state itself is not changed by this.
-// Accounts, fines, bookings and issues get their id from Date.now() when they are
-// created, so the id tells us when the row really was created (in the server's local time).
-function localStamp(id) {
-  const ms = Number(id);
-  if (!(ms > 9e11 && ms < 4e12)) return null;
-  const d = new Date(ms);
-  const p = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-}
-const stamped = (row) => ({ ...row, createdAt: localStamp(row.id) });
-
-function mirrorState(state) {
-  const users = state.users || [];
-  const students = [];
-  const admins = [];
-  const emails = new Set();
-  for (const user of users) {
-    // An email can only belong to one account per table; the first holder keeps it.
-    const key = lower(user.email);
-    const email = key && !emails.has(key) ? key : "";
-    if (key) emails.add(key);
-    (user.role === "admin" ? admins : students).push({ ...user, email, createdAt: localStamp(user.id) });
-  }
-  const studentRolls = new Set(students.map((student) => lower(student.roll)));
-  const forStudent = (row) => row && studentRolls.has(lower(row.roll));
-  return {
-    ...state,
-    students,
-    admins,
-    books: (state.books || []).map((book) =>
-      book.by && !studentRolls.has(lower(book.by)) ? { ...book, by: null } : book,
-    ),
-    fines: (state.fines || []).filter(forStudent).map(stamped),
-    bookings: (state.bookings || []).filter(forStudent).map(stamped),
-    issues: (state.issues || []).filter(forStudent).map(stamped),
   };
 }
 
@@ -384,209 +309,19 @@ function mergeStudent(current, incoming, me) {
 // Database
 // ---------------------------------------------------------------------------
 
-function schemaBatches() {
-  for (const file of [path.join(__dirname, "..", "schema.sql"), path.join(__dirname, "schema.sql")]) {
-    if (!fs.existsSync(file)) continue;
-    return fs
-      .readFileSync(file, "utf8")
-      .split(/^\s*GO\s*$/im)
-      .map((batch) => batch.trim())
-      .filter((batch) => batch && !/^IF DB_ID/i.test(batch) && !/^USE\s/i.test(batch));
-  }
-  return [];
-}
-
 async function initDatabase() {
-  const pool = await poolPromise;
-  await pool.request().query(`
-    IF OBJECT_ID('dbo.app_state', 'U') IS NULL
-    BEGIN
-      CREATE TABLE dbo.app_state (
-        id TINYINT NOT NULL PRIMARY KEY,
-        state_json NVARCHAR(MAX) NOT NULL,
-        updated_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
-      )
-    END
-  `);
-  // Make sure every table used by syncNormalizedState exists, even when
-  // schema.sql was never run by hand.
-  for (const batch of schemaBatches()) await pool.request().query(batch);
-  await pool
-    .request()
-    .input("stateJson", sql.NVarChar(sql.MAX), JSON.stringify(EMPTY_STATE))
-    .query(`
-      IF NOT EXISTS (SELECT 1 FROM dbo.app_state WHERE id = 1)
-        INSERT INTO dbo.app_state (id, state_json) VALUES (1, @stateJson)
-    `);
-  try {
-    await syncNormalizedState(await readState());
-  } catch (error) {
-    // The JSON snapshot is the source of truth; don't refuse to start because the
-    // reporting tables could not be refreshed.
-    console.warn("Could not refresh the normalized tables on startup:", error.message);
-  }
+  await initializeDatabase(EMPTY_STATE);
 }
 
 async function readState() {
-  const pool = await poolPromise;
-  const result = await pool.request().query("SELECT state_json FROM dbo.app_state WHERE id = 1");
-  if (!result.recordset.length) return { ...EMPTY_STATE };
-  return { ...EMPTY_STATE, ...JSON.parse(result.recordset[0].state_json) };
+  const state = await loadState();
+  return { ...EMPTY_STATE, ...state };
 }
 
 async function writeState(state) {
   const nextState = sanitizeState({ ...EMPTY_STATE, ...state });
-  const pool = await poolPromise;
-  await pool
-    .request()
-    .input("stateJson", sql.NVarChar(sql.MAX), JSON.stringify(nextState))
-    .query("UPDATE dbo.app_state SET state_json = @stateJson, updated_at = SYSUTCDATETIME() WHERE id = 1");
-  try {
-    await syncNormalizedState(nextState);
-  } catch (error) {
-    // The saved app state is the source of truth; the SQL tables are a copy that is
-    // rebuilt on the next save.
-    console.warn("Saved, but could not refresh the SQL tables:", error.message);
-  }
+  await saveState(nextState);
   return nextState;
-}
-
-async function syncNormalizedState(rawState) {
-  const state = mirrorState(sanitizeState(rawState));
-  const pool = await poolPromise;
-  const transaction = new sql.Transaction(pool);
-  const request = () => transaction.request();
-  const preferences = Object.entries(state.preferences || {}).map(([key, value]) => ({
-    key,
-    value: JSON.stringify(value),
-  }));
-  const storage = Object.entries(state.storage || {}).map(([key, value]) => ({
-    key,
-    value: JSON.stringify(value),
-  }));
-
-  await transaction.begin();
-  try {
-    await request().query(`
-      DELETE FROM dbo.history;
-      DELETE FROM dbo.preferences;
-      DELETE FROM dbo.storage;
-      DELETE FROM dbo.bookings;
-      DELETE FROM dbo.issues;
-      DELETE FROM dbo.fines;
-      DELETE FROM dbo.books;
-      DELETE FROM dbo.students;
-      DELETE FROM dbo.admins;
-    `);
-
-    const syncRequest = request()
-      .input("students", sql.NVarChar(sql.MAX), JSON.stringify(state.students))
-      .input("admins", sql.NVarChar(sql.MAX), JSON.stringify(state.admins))
-      .input("books", sql.NVarChar(sql.MAX), JSON.stringify(state.books || []))
-      .input("fines", sql.NVarChar(sql.MAX), JSON.stringify(state.fines || []))
-      .input("bookings", sql.NVarChar(sql.MAX), JSON.stringify(state.bookings || []))
-      .input("issues", sql.NVarChar(sql.MAX), JSON.stringify(state.issues || []))
-      .input("history", sql.NVarChar(sql.MAX), JSON.stringify(state.history || []))
-      .input("preferences", sql.NVarChar(sql.MAX), JSON.stringify(preferences))
-      .input("storage", sql.NVarChar(sql.MAX), JSON.stringify(storage));
-
-    await syncRequest.query(`
-           INSERT INTO dbo.students
-        (student_id, roll, email, name, academic_year, department, class_section, password_hash, profile_picture, created_at)
-      SELECT COALESCE(student_id, 900000000000000 + ROW_NUMBER() OVER (ORDER BY roll)),
-        roll, NULLIF(email, ''), name, academic_year, department, class_section, password_hash, profile_picture,
-        COALESCE(TRY_CONVERT(DATETIME2, created_text), SYSDATETIME())
-      FROM OPENJSON(@students) WITH (
-        created_text NVARCHAR(40) '$.createdAt',
-        student_id BIGINT '$.id', roll NVARCHAR(50) '$.roll', email NVARCHAR(255) '$.email',
-        name NVARCHAR(150) '$.name', academic_year NVARCHAR(30) '$.year',
-        department NVARCHAR(150) '$.dept', class_section NVARCHAR(30) '$.section',
-        password_hash NVARCHAR(255) '$.pw', profile_picture NVARCHAR(MAX) '$.pic'
-      );
-
-      INSERT INTO dbo.admins
-        (admin_id, roll, email, name, password_hash, profile_picture, created_at)
-      SELECT COALESCE(admin_id, 900000000000000 + ROW_NUMBER() OVER (ORDER BY roll)),
-        roll, NULLIF(email, ''), name, password_hash, profile_picture,
-        COALESCE(TRY_CONVERT(DATETIME2, created_text), SYSDATETIME())
-      FROM OPENJSON(@admins) WITH (
-        created_text NVARCHAR(40) '$.createdAt',
-        admin_id BIGINT '$.id', roll NVARCHAR(50) '$.roll', email NVARCHAR(255) '$.email',
-        name NVARCHAR(150) '$.name', password_hash NVARCHAR(255) '$.pw', profile_picture NVARCHAR(MAX) '$.pic'
-      );
-      INSERT INTO dbo.books
-        (book_id, title, author, category, available_copies, total_copies, end_date, fine_per_day, borrowed_by_roll)
-      SELECT book_id, title, author, category, COALESCE(available_copies, 1),
-        COALESCE(total_copies, available_copies, 1), TRY_CONVERT(DATE, NULLIF(end_date_text, '')),
-        COALESCE(fine_per_day, 0), NULLIF(borrowed_by_roll, '')
-      FROM OPENJSON(@books) WITH (
-        book_id BIGINT '$.id', title NVARCHAR(300) '$.title', author NVARCHAR(200) '$.author',
-        category NVARCHAR(150) '$.cat', available_copies INT '$.copies', total_copies INT '$.total',
-        end_date_text NVARCHAR(30) '$.endDate', fine_per_day DECIMAL(10, 2) '$.fine', borrowed_by_roll NVARCHAR(50) '$.by'
-      );
-
-      INSERT INTO dbo.fines (fine_id, roll, amount, reason, paid, created_at)
-      SELECT fine_id, roll, amount, COALESCE(reason, N'Late return'), COALESCE(paid, 0),
-        COALESCE(TRY_CONVERT(DATETIME2, created_text), SYSDATETIME())
-      FROM OPENJSON(@fines) WITH (
-        created_text NVARCHAR(40) '$.createdAt',
-        fine_id BIGINT '$.id', roll NVARCHAR(50) '$.roll', amount DECIMAL(10, 2) '$.amount',
-        reason NVARCHAR(300) '$.reason', paid BIT '$.paid'
-      );
-
-           INSERT INTO dbo.bookings
-        (booking_id, book_id, title, name, roll, email, start_date, due_date, fine_accepted, copies, note, accepted, created_at)
-      SELECT booking_id, book_id, title, name, roll, email, start_date, due_date, COALESCE(fine_accepted, 0), copies, note, COALESCE(accepted, 0),
-        COALESCE(TRY_CONVERT(DATETIME2, created_text), SYSDATETIME())
-      FROM OPENJSON(@bookings) WITH (
-        created_text NVARCHAR(40) '$.createdAt',
-        booking_id BIGINT '$.id', book_id BIGINT '$.bookId', title NVARCHAR(300) '$.title',
-        name NVARCHAR(150) '$.name', roll NVARCHAR(50) '$.roll', email NVARCHAR(255) '$.email',
-        start_date DATE '$.start', due_date DATE '$.due', fine_accepted BIT '$.fineAccepted',
-        copies INT '$.copies', note NVARCHAR(1000) '$.note', accepted BIT '$.accepted'
-      );
-      INSERT INTO dbo.issues
-        (issue_id, book_id, title, name, roll, email, start_date, due_date, fine_accepted, copies, note, accepted, added_copies, created_at)
-      SELECT issue_id, book_id, title, name, roll, email, start_date, due_date, COALESCE(fine_accepted, 0), copies, note, COALESCE(accepted, 0), added_copies,
-        COALESCE(TRY_CONVERT(DATETIME2, created_text), SYSDATETIME())
-      FROM OPENJSON(@issues) WITH (
-        created_text NVARCHAR(40) '$.createdAt',
-        issue_id BIGINT '$.id', book_id BIGINT '$.bookId', title NVARCHAR(300) '$.title',
-        name NVARCHAR(150) '$.name', roll NVARCHAR(50) '$.roll', email NVARCHAR(255) '$.email',
-        start_date DATE '$.start', due_date DATE '$.due', fine_accepted BIT '$.fineAccepted',
-        copies INT '$.copies', note NVARCHAR(1000) '$.note', accepted BIT '$.accepted', added_copies INT '$.added'
-      );
-
-      INSERT INTO dbo.history
-        (history_id, happened_at, actor_type, actor, event_text, data_json)
-      SELECT COALESCE(TRY_CONVERT(BIGINT, history_id_text), 800000000000000 + ROW_NUMBER() OVER (ORDER BY happened_at, actor)),
-        happened_at, actor_type, actor, event_text, data_json
-      FROM OPENJSON(@history) WITH (
-        history_id_text NVARCHAR(100) '$.id', happened_at DATETIME2 '$.at', actor_type NVARCHAR(20) '$.by',
-        actor NVARCHAR(150) '$.actor', event_text NVARCHAR(1000) '$.text', data_json NVARCHAR(MAX) '$.data' AS JSON
-      );
-
-      INSERT INTO dbo.preferences (preference_key, preference_value)
-      SELECT preference_key, preference_value
-      FROM OPENJSON(@preferences) WITH (
-        preference_key NVARCHAR(100) '$.key', preference_value NVARCHAR(MAX) '$.value'
-      );
-
-      INSERT INTO dbo.storage (storage_key, storage_value)
-      SELECT storage_key, storage_value
-      FROM OPENJSON(@storage) WITH (
-        storage_key NVARCHAR(255) '$.key', storage_value NVARCHAR(MAX) '$.value'
-      );
-    `);
-    await transaction.commit();
-  } catch (error) {
-    try {
-      await transaction.rollback();
-    } catch {
-      // SQL Server may already have rolled back the transaction after a statement error.
-    }
-    throw error;
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1101,12 +836,12 @@ if (require.main === module) {
     .then(() => {
       server.listen(PORT, () => {
         console.log(`Library backend running at http://localhost:${PORT}`);
-        console.log("MSSQL database connected");
+        console.log("Supabase connected");
         checkMail();
       });
     })
     .catch((error) => {
-      console.error("Could not connect to MSSQL.");
+      console.error("Could not connect to Supabase.");
       console.error(error.message);
       process.exitCode = 1;
     });
