@@ -1974,103 +1974,109 @@ function Feature({
       />`}
     </div>
     ${selectedCatalogBook &&
-    html`<div class="ov admin-book-detail-overlay" onClick=${() => setSelectedCatalogBook(null)}>
-      <section
-        class="admin-book-detail-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="student-book-detail-title"
-        onClick=${(e) => e.stopPropagation()}
-        onKeyDown=${(e) => e.key === "Escape" && setSelectedCatalogBook(null)}
-      >
-        <div class="admin-book-detail-heading">
-          <div>
-            <span class="admin-book-eyebrow">CATALOG RECORD</span>
-            <h2 id="student-book-detail-title">${selectedCatalogBook.title}</h2>
+    ReactDOM.createPortal(
+      html`<div class="ov admin-book-detail-overlay" onClick=${() => setSelectedCatalogBook(null)}>
+        <section
+          class="admin-book-detail-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="student-book-detail-title"
+          onClick=${(e) => e.stopPropagation()}
+          onKeyDown=${(e) => e.key === "Escape" && setSelectedCatalogBook(null)}
+        >
+          <div class="admin-book-detail-heading">
+            <div>
+              <span class="admin-book-eyebrow">CATALOG RECORD</span>
+              <h2 id="student-book-detail-title">${selectedCatalogBook.title}</h2>
+            </div>
+            <button class="x admin-book-detail-close" aria-label="Close book details" onClick=${() => setSelectedCatalogBook(null)}>×</button>
           </div>
-          <button class="x admin-book-detail-close" aria-label="Close book details" onClick=${() => setSelectedCatalogBook(null)}>×</button>
-        </div>
-        <div class="admin-book-detail-content">
-          <div class="admin-book-detail-cover">
-            <${BookCover} src=${selectedCatalogBook.cover} title=${selectedCatalogBook.title} />
-          </div>
-          <div class="admin-book-detail-info">
-            <p class="admin-book-detail-author">by ${selectedCatalogBook.author}</p>
-            <p class="admin-book-detail-description">Book details and availability in the library catalog.</p>
-            <div class="admin-book-detail-stats">
-              <div><span>Category</span><strong>${selectedCatalogBook.cat || "Uncategorized"}</strong></div>
-              <div><span>Copies available</span><strong>${cp(selectedCatalogBook)} / ${tot(selectedCatalogBook, bookings)}</strong></div>
-              <div><span>Fine per day</span><strong>₹${selectedCatalogBook.fine || 0}</strong></div>
-              <div><span>Status</span><strong>${cp(selectedCatalogBook) > 0 ? "Available" : "Currently unavailable"}</strong></div>
-              <div><span>Digital edition</span><strong>${selectedCatalogBook.pdfId ? "Available" : "Not uploaded"}</strong></div>
+          <div class="admin-book-detail-content">
+            <div class="admin-book-detail-cover">
+              <${BookCover} src=${selectedCatalogBook.cover} title=${selectedCatalogBook.title} />
+            </div>
+            <div class="admin-book-detail-info">
+              <p class="admin-book-detail-author">by ${selectedCatalogBook.author}</p>
+              <p class="admin-book-detail-description">Book details and availability in the library catalog.</p>
+              <div class="admin-book-detail-stats">
+                <div><span>Category</span><strong>${selectedCatalogBook.cat || "Uncategorized"}</strong></div>
+                <div><span>Copies available</span><strong>${cp(selectedCatalogBook)} / ${tot(selectedCatalogBook, bookings)}</strong></div>
+                <div><span>Fine per day</span><strong>₹${selectedCatalogBook.fine || 0}</strong></div>
+                <div><span>Status</span><strong>${cp(selectedCatalogBook) > 0 ? "Available" : "Currently unavailable"}</strong></div>
+                <div><span>Digital edition</span><strong>${selectedCatalogBook.pdfId ? "Available" : "Not uploaded"}</strong></div>
+              </div>
             </div>
           </div>
-        </div>
-        <div class="admin-book-detail-footer">
-          <span>BOOK ID · ${selectedCatalogBook.id}</span>
-          <div class="student-book-detail-actions">
-            <button class="btn alt" onClick=${() => setSelectedCatalogBook(null)}>Close</button>
-            ${cp(selectedCatalogBook) > 0
-              ? html`<button class="btn" onClick=${() => requestBook(selectedCatalogBook, "need")}>Need</button>`
-              : html`<button class="btn" onClick=${() => requestBook(selectedCatalogBook, "issue")}>Issue</button>`}
+          <div class="admin-book-detail-footer">
+            <span>BOOK ID · ${selectedCatalogBook.id}</span>
+            <div class="student-book-detail-actions">
+              <button class="btn alt" onClick=${() => setSelectedCatalogBook(null)}>Close</button>
+              ${cp(selectedCatalogBook) > 0
+                ? html`<button class="btn" onClick=${() => requestBook(selectedCatalogBook, "need")}>Need</button>`
+                : html`<button class="btn" onClick=${() => requestBook(selectedCatalogBook, "issue")}>Issue</button>`}
+            </div>
           </div>
-        </div>
-      </section>
-    </div>`}
+        </section>
+      </div>`,
+      document.body,
+    )}
     ${showAob &&
-    html`<${Panel}
-      title="AOB Information"
-      className="student-aob-modal"
-      overlayClassName="student-aob-overlay"
-      onClose=${() => setShowAob(false)}
-    >
-      ${aobLoading
-        ? html`<p class="mut">Loading AOB information…</p>`
-        : aobError
-          ? html`<div class="err" role="alert">${aobError}</div>`
-          : aobEntries.length
-        ? html`<div class="student-aob-content">
-            <div class="admin-book-directory-heading">
-              <span class="admin-book-eyebrow">LIBRARY DIRECTORY</span>
-              <span class="admin-book-count">${visibleAobEntries.length} of ${aobEntries.length} entries</span>
-            </div>
-            <div class="admin-book-search" role="search">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="10.8" cy="10.8" r="6.8"></circle>
-                <path d="m16 16 5 5"></path>
-              </svg>
-              <input
-                type="search"
-                aria-label="Search AOB entries by book, rack, or address"
-                placeholder="Search by book, rack, or address..."
-                value=${aobSearch}
-                onInput=${(e) => setAobSearch(e.target.value)}
-              />
-              ${aobSearch &&
-              html`<button
-                type="button"
-                class="admin-book-search-clear"
-                aria-label="Clear AOB search"
-                onClick=${() => setAobSearch("")}
-              >×</button>`}
-            </div>
-            ${visibleAobEntries.length
-              ? html`<div class="student-card-grid aob-entry-grid">
-              ${visibleAobEntries.map(
-              (entry) =>
-                html`<article class="student-card aob-entry-card" key=${entry.id}>
-                  <div class="student-card-details">
-                    <p><span>Book Name:</span> <strong>${entry.bookName}</strong></p>
-                    <p><span>Rack Name:</span> <strong>${entry.rackName}</strong></p>
-                    <p><span>Current Address:</span> <strong>${entry.currentAddress}</strong></p>
+    ReactDOM.createPortal(
+      html`<${Panel}
+        title="AOB Information"
+        className="student-aob-modal"
+        overlayClassName="student-aob-overlay"
+        onClose=${() => setShowAob(false)}
+      >
+        ${aobLoading
+          ? html`<p class="mut">Loading AOB information…</p>`
+          : aobError
+            ? html`<div class="err" role="alert">${aobError}</div>`
+            : aobEntries.length
+              ? html`<div class="student-aob-content">
+                  <div class="admin-book-directory-heading">
+                    <span class="admin-book-eyebrow">LIBRARY DIRECTORY</span>
+                    <span class="admin-book-count">${visibleAobEntries.length} of ${aobEntries.length} entries</span>
                   </div>
-                </article>`,
-            )}
-            </div>`
-              : html`<p class="admin-book-empty">No AOB entries match your search.</p>`}
-          </div>`
-        : html`<p class="mut">No AOB information is available yet.</p>`}
-    </${Panel}>`}
+                  <div class="admin-book-search" role="search">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <circle cx="10.8" cy="10.8" r="6.8"></circle>
+                      <path d="m16 16 5 5"></path>
+                    </svg>
+                    <input
+                      type="search"
+                      aria-label="Search AOB entries by book, rack, or address"
+                      placeholder="Search by book, rack, or address..."
+                      value=${aobSearch}
+                      onInput=${(e) => setAobSearch(e.target.value)}
+                    />
+                    ${aobSearch &&
+                    html`<button
+                      type="button"
+                      class="admin-book-search-clear"
+                      aria-label="Clear AOB search"
+                      onClick=${() => setAobSearch("")}
+                    >×</button>`}
+                  </div>
+                  ${visibleAobEntries.length
+                    ? html`<div class="student-card-grid aob-entry-grid">
+                        ${visibleAobEntries.map(
+                          (entry) =>
+                            html`<article class="student-card aob-entry-card" key=${entry.id}>
+                              <div class="student-card-details">
+                                <p><span>Book Name:</span> <strong>${entry.bookName}</strong></p>
+                                <p><span>Rack Name:</span> <strong>${entry.rackName}</strong></p>
+                                <p><span>Current Address:</span> <strong>${entry.currentAddress}</strong></p>
+                              </div>
+                            </article>`,
+                        )}
+                      </div>`
+                    : html`<p class="admin-book-empty">No AOB entries match your search.</p>`}
+                </div>`
+              : html`<p class="mut">No AOB information is available yet.</p>`}
+      </${Panel}>`,
+      document.body,
+    )}
     ${need &&
     html`<${NeedModal}
       book=${need}
