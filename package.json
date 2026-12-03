@@ -7,7 +7,8 @@
     "build": "node -e \"console.log('Static frontend ready')\"",
     "export-state": "node backend/export-state.js",
     "import-state": "node backend/import-state.js",
-    "import-state-supabase": "node backend/import-state-supabase.js"
+    "import-state-supabase": "node backend/import-state-supabase.js",
+    "merge-state-supabase": "node backend/merge-state-supabase.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
