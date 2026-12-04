@@ -3417,7 +3417,7 @@ function AdminDash({
     ReactDOM.createPortal(
     html`<div class="ov admin-book-detail-overlay" onClick=${closeBookEditor}>
       <section
-        class="admin-book-detail-modal"
+        class="admin-book-detail-modal admin-book-edit-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="admin-book-edit-title"
