@@ -260,36 +260,28 @@ nav .links a.on:after {
   }
 }
 .admin-book-saving-overlay {
-  position: fixed;
-  inset: 0;
   z-index: 100;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: rgba(248, 248, 245, 0.98);
 }
 .admin-book-saving-card {
-  display: grid;
-  width: min(86vw, 1220px);
-  gap: 54px;
-  color: #111;
-  text-align: center;
+  align-items: stretch;
+  width: min(360px, 100%);
+  gap: 14px;
 }
 .admin-book-saving-card b {
-  font-size: clamp(24px, 3.2vw, 42px);
+  font-size: 16px;
   font-weight: 800;
+  text-align: center;
 }
 .admin-book-saving-progress {
-  height: clamp(32px, 5vw, 72px);
+  height: 10px;
   overflow: hidden;
   border-radius: 999px;
-  background: #e1e0e5;
+  background: rgba(146, 150, 177, 0.3);
 }
 .admin-book-saving-progress span {
   display: block;
   width: 36%;
   height: 100%;
-  border: 3px solid #d6d3ff;
   border-radius: inherit;
   background: #7664f5;
   box-shadow: 0 0 4px rgba(89, 73, 220, 0.35);
