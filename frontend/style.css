@@ -251,15 +251,6 @@ nav .links a.on:after {
   justify-content: center;
   gap: 12px;
 }
-.book-saving-card {
-  align-items: stretch;
-  gap: 14px;
-  min-width: min(320px, 100%);
-  text-align: left;
-}
-.book-saving-card b {
-  font-size: 16px;
-}
 .indeterminate-progress {
   height: 6px;
   overflow: hidden;
@@ -281,6 +272,22 @@ nav .links a.on:after {
   to {
     transform: translateX(280%);
   }
+}
+.admin-book-saving-state {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid rgba(134, 203, 247, 0.3);
+  border-radius: 10px;
+  background: rgba(3, 17, 38, 0.62);
+  color: #f3faff;
+}
+.admin-book-saving-state b {
+  font-size: 13px;
+  letter-spacing: 0.04em;
 }
 .book-success-icon {
   display: grid;
