@@ -2142,6 +2142,7 @@ function AdminDash({
   const [bookImportError, setBookImportError] = useState(false);
   const bookAddedTimer = useRef(null);
   const bookImportInput = useRef(null);
+  const [savingBook, setSavingBook] = useState(false);
   const [selectedBookId, setSelectedBookId] = useState(null);
   const [bookCoverUploads, setBookCoverUploads] = useState({});
   const [bookPdfUploads, setBookPdfUploads] = useState({});
@@ -2207,7 +2208,8 @@ function AdminDash({
     setEditingBookId(null);
     setEditBookMessage("");
   };
-  const saveBookEdits = () => {
+  const saveBookEdits = async () => {
+    if (savingBook) return;
     const title = editBookTitle.trim();
     const author = editBookAuthor.trim();
     const available = Number(editBookAvailable);
@@ -2241,32 +2243,38 @@ function AdminDash({
       );
       return;
     }
-    setBooks((current) =>
-      current.map((book) =>
-        book.id === editingBookId
-          ? {
-              ...book,
-              title,
-              author,
-              cat: editBookCategory.trim(),
-              copies: available,
-              total,
-              fine,
-              endDate: editBookEndDate,
-            }
-          : book,
-      ),
-    );
-    log("admin", user.name, 'Updated book "' + title + '"', {
-      book: title,
-      author,
-      cat: editBookCategory.trim(),
-      available,
-      total,
-      fine,
-      endDate: editBookEndDate,
-    });
-    closeBookEditor();
+    setSavingBook(true);
+    try {
+      await new Promise((resolve) => window.setTimeout(resolve, 700));
+      setBooks((current) =>
+        current.map((book) =>
+          book.id === editingBookId
+            ? {
+                ...book,
+                title,
+                author,
+                cat: editBookCategory.trim(),
+                copies: available,
+                total,
+                fine,
+                endDate: editBookEndDate,
+              }
+            : book,
+        ),
+      );
+      log("admin", user.name, 'Updated book "' + title + '"', {
+        book: title,
+        author,
+        cat: editBookCategory.trim(),
+        available,
+        total,
+        fine,
+        endDate: editBookEndDate,
+      });
+      closeBookEditor();
+    } finally {
+      setSavingBook(false);
+    }
   };
   const submitAccept = () => {
     const k = Math.floor(Number(addN));
@@ -3586,6 +3594,16 @@ function AdminDash({
         <div class="book-feedback-card book-feedback-success">
           <span class="book-success-icon" aria-hidden="true">✓</span>
           <b>Book added successfully!</b>
+        </div>
+      </div>`,
+      document.body,
+    )}
+    ${savingBook &&
+    ReactDOM.createPortal(
+      html`<div class="book-feedback-overlay book-saving-overlay" role="status" aria-live="polite">
+        <div class="book-feedback-card book-saving-card">
+          <b>Saving...</b>
+          <div class="indeterminate-progress" aria-hidden="true"><span></span></div>
         </div>
       </div>`,
       document.body,
