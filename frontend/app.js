@@ -2205,6 +2205,7 @@ function AdminDash({
     setEditBookMessage("");
   };
   const closeBookEditor = () => {
+    if (savingBook) return;
     setEditingBookId(null);
     setEditBookMessage("");
   };
@@ -2245,7 +2246,7 @@ function AdminDash({
     }
     setSavingBook(true);
     try {
-      await new Promise((resolve) => window.setTimeout(resolve, 700));
+      await new Promise((resolve) => window.setTimeout(resolve, 1200));
       setBooks((current) =>
         current.map((book) =>
           book.id === editingBookId
@@ -3437,8 +3438,13 @@ function AdminDash({
             <span class="admin-book-eyebrow">EDIT CATALOG RECORD</span>
             <h2 id="admin-book-edit-title">${editingBook.title}</h2>
           </div>
-          <button class="x admin-book-detail-close" aria-label="Close edit form" onClick=${closeBookEditor}>×</button>
+          <button class="x admin-book-detail-close" aria-label="Close edit form" disabled=${savingBook} onClick=${closeBookEditor}>×</button>
         </div>
+        ${savingBook &&
+        html`<div class="admin-book-saving-state" role="status" aria-live="polite">
+          <b>Saving...</b>
+          <div class="indeterminate-progress" aria-hidden="true"><span></span></div>
+        </div>`}
         <div class="admin-book-detail-content">
           <div class="admin-book-detail-cover">
             <${BookCover} src=${editingBook.cover} title=${editingBook.title} />
@@ -3482,8 +3488,8 @@ function AdminDash({
         <div class="admin-book-detail-footer">
           <span>BOOK ID · ${editingBook.id}</span>
           <div class="admin-book-detail-actions">
-            <button class="btn alt" type="button" onClick=${closeBookEditor}>Cancel</button>
-            <button class="btn" type="button" onClick=${saveBookEdits}>Save changes</button>
+            <button class="btn alt" type="button" disabled=${savingBook} onClick=${closeBookEditor}>Cancel</button>
+            <button class="btn" type="button" disabled=${savingBook} onClick=${saveBookEdits}>Save changes</button>
           </div>
         </div>
       </section>
@@ -3594,16 +3600,6 @@ function AdminDash({
         <div class="book-feedback-card book-feedback-success">
           <span class="book-success-icon" aria-hidden="true">✓</span>
           <b>Book added successfully!</b>
-        </div>
-      </div>`,
-      document.body,
-    )}
-    ${savingBook &&
-    ReactDOM.createPortal(
-      html`<div class="book-feedback-overlay book-saving-overlay" role="status" aria-live="polite">
-        <div class="book-feedback-card book-saving-card">
-          <b>Saving...</b>
-          <div class="indeterminate-progress" aria-hidden="true"><span></span></div>
         </div>
       </div>`,
       document.body,
