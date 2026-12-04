@@ -2146,7 +2146,6 @@ function AdminDash({
   const [bookCoverUploads, setBookCoverUploads] = useState({});
   const [bookPdfUploads, setBookPdfUploads] = useState({});
   const [editingBookId, setEditingBookId] = useState(null);
-  const [editPosition, setEditPosition] = useState(null);
   const [editBookTitle, setEditBookTitle] = useState("");
   const [editBookAuthor, setEditBookAuthor] = useState("");
   const [editBookCategory, setEditBookCategory] = useState("");
@@ -2157,14 +2156,14 @@ function AdminDash({
   const [editBookMessage, setEditBookMessage] = useState("");
   useEffect(() => () => window.clearTimeout(bookAddedTimer.current), []);
   useEffect(() => {
-    if (selectedBookId == null) return;
+    if (selectedBookId == null && editingBookId == null) return;
     const root = document.documentElement;
     const previousOverflow = root.style.overflow;
     root.style.overflow = "hidden";
     return () => {
       root.style.overflow = previousOverflow;
     };
-  }, [selectedBookId]);
+  }, [selectedBookId, editingBookId]);
   const students = users.filter((u) => u.role === "student");
   const visibleStudents = students.filter((student) =>
     String(student.roll || "").toLowerCase().includes(studentFilter.toLowerCase()),
@@ -2194,23 +2193,7 @@ function AdminDash({
   const selectedBook = books.find((b) => b.id === selectedBookId);
   const editingBook = books.find((b) => b.id === editingBookId);
   const openBookEditor = (book) => {
-    const card = [...document.querySelectorAll(".admin-book-card")].find(
-      (item) => item.dataset.bookId === String(book.id),
-    );
-    const anchor = card || document.querySelector(".admin-book-detail-modal");
-    if (!anchor) {
-      setEditBookMessage("Could not locate this book card to open its editor.");
-      return;
-    }
-    const bounds = anchor.getBoundingClientRect();
-    const width = Math.min(400, window.innerWidth - 24);
-    const height = Math.min(520, window.innerHeight - 24);
     setEditingBookId(book.id);
-    setEditPosition({
-      top: Math.max(12, Math.min(bounds.top, window.innerHeight - height - 12)),
-      left: Math.max(12, Math.min(bounds.left, window.innerWidth - width - 12)),
-      width,
-    });
     setEditBookTitle(book.title || "");
     setEditBookAuthor(book.author || "");
     setEditBookCategory(book.cat || "");
@@ -2222,7 +2205,6 @@ function AdminDash({
   };
   const closeBookEditor = () => {
     setEditingBookId(null);
-    setEditPosition(null);
     setEditBookMessage("");
   };
   const saveBookEdits = () => {
@@ -3431,49 +3413,73 @@ function AdminDash({
     >${bookImportMessage}</p>`}
     ${msg && html`<div class="ok" style=${{ marginBottom: 10 }}>${msg}</div>`}
     ${body}
-    ${editingBook && editPosition &&
+    ${editingBook &&
     ReactDOM.createPortal(
-    html`<section
-      class="admin-book-edit-floating"
-      style=${{
-        top: editPosition.top,
-        left: editPosition.left,
-        width: editPosition.width,
-      }}
-      role="dialog"
-      aria-modal="false"
-      aria-labelledby="admin-book-edit-title"
-      onKeyDown=${(e) => e.key === "Escape" && closeBookEditor()}
-    >
-      <div class="admin-book-edit-floating-heading">
-        <div>
-          <span class="admin-book-eyebrow">EDIT CATALOG RECORD</span>
-          <h2 id="admin-book-edit-title">${editingBook.title}</h2>
+    html`<div class="ov admin-book-detail-overlay" onClick=${closeBookEditor}>
+      <section
+        class="admin-book-detail-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="admin-book-edit-title"
+        onClick=${(e) => e.stopPropagation()}
+        onKeyDown=${(e) => e.key === "Escape" && closeBookEditor()}
+      >
+        <div class="admin-book-detail-heading">
+          <div>
+            <span class="admin-book-eyebrow">EDIT CATALOG RECORD</span>
+            <h2 id="admin-book-edit-title">${editingBook.title}</h2>
+          </div>
+          <button class="x admin-book-detail-close" aria-label="Close edit form" onClick=${closeBookEditor}>×</button>
         </div>
-        <button class="x" aria-label="Close edit form" onClick=${closeBookEditor}>×</button>
-      </div>
-      <div class="admin-book-inline-edit">
-        <label for=${"edit-book-title-" + editingBook.id}>Book title</label>
-        <input id=${"edit-book-title-" + editingBook.id} value=${editBookTitle} onInput=${(e) => setEditBookTitle(e.target.value)} />
-        <label for=${"edit-book-author-" + editingBook.id}>Author</label>
-        <input id=${"edit-book-author-" + editingBook.id} value=${editBookAuthor} onInput=${(e) => setEditBookAuthor(e.target.value)} />
-        <label for=${"edit-book-category-" + editingBook.id}>Category</label>
-        <input id=${"edit-book-category-" + editingBook.id} value=${editBookCategory} onInput=${(e) => setEditBookCategory(e.target.value)} />
-        <label for=${"edit-book-available-" + editingBook.id}>Available copies</label>
-        <input id=${"edit-book-available-" + editingBook.id} type="number" min="0" step="1" value=${editBookAvailable} onInput=${(e) => setEditBookAvailable(e.target.value)} />
-        <label for=${"edit-book-total-" + editingBook.id}>Total copies</label>
-        <input id=${"edit-book-total-" + editingBook.id} type="number" min="1" step="1" value=${editBookTotal} onInput=${(e) => setEditBookTotal(e.target.value)} />
-        <label for=${"edit-book-fine-" + editingBook.id}>Fine per day (₹)</label>
-        <input id=${"edit-book-fine-" + editingBook.id} type="number" min="0" value=${editBookFine} onInput=${(e) => setEditBookFine(e.target.value)} />
-        <label for=${"edit-book-end-date-" + editingBook.id}>Available until</label>
-        <input id=${"edit-book-end-date-" + editingBook.id} type="date" value=${editBookEndDate} onInput=${(e) => setEditBookEndDate(e.target.value)} />
-        ${editBookMessage && html`<p class="err" role="alert">${editBookMessage}</p>`}
-        <div class="admin-book-inline-edit-actions">
-          <button class="btn alt" type="button" onClick=${closeBookEditor}>Cancel</button>
-          <button class="btn" type="button" onClick=${saveBookEdits}>Save changes</button>
+        <div class="admin-book-detail-content">
+          <div class="admin-book-detail-cover">
+            <${BookCover} src=${editingBook.cover} title=${editingBook.title} />
+          </div>
+          <div class="admin-book-edit-content">
+            <p class="admin-book-detail-author">by ${editingBook.author}</p>
+            <p class="admin-book-detail-description">Update the catalog details and availability for this title.</p>
+            <div class="admin-book-detail-stats admin-book-edit-fields">
+              <div>
+                <label for=${"edit-book-title-" + editingBook.id}>Book title</label>
+                <input id=${"edit-book-title-" + editingBook.id} value=${editBookTitle} onInput=${(e) => setEditBookTitle(e.target.value)} />
+              </div>
+              <div>
+                <label for=${"edit-book-author-" + editingBook.id}>Author</label>
+                <input id=${"edit-book-author-" + editingBook.id} value=${editBookAuthor} onInput=${(e) => setEditBookAuthor(e.target.value)} />
+              </div>
+              <div>
+                <label for=${"edit-book-category-" + editingBook.id}>Category</label>
+                <input id=${"edit-book-category-" + editingBook.id} value=${editBookCategory} onInput=${(e) => setEditBookCategory(e.target.value)} />
+              </div>
+              <div>
+                <label for=${"edit-book-available-" + editingBook.id}>Available copies</label>
+                <input id=${"edit-book-available-" + editingBook.id} type="number" min="0" step="1" value=${editBookAvailable} onInput=${(e) => setEditBookAvailable(e.target.value)} />
+              </div>
+              <div>
+                <label for=${"edit-book-total-" + editingBook.id}>Total copies</label>
+                <input id=${"edit-book-total-" + editingBook.id} type="number" min="1" step="1" value=${editBookTotal} onInput=${(e) => setEditBookTotal(e.target.value)} />
+              </div>
+              <div>
+                <label for=${"edit-book-fine-" + editingBook.id}>Fine per day (₹)</label>
+                <input id=${"edit-book-fine-" + editingBook.id} type="number" min="0" value=${editBookFine} onInput=${(e) => setEditBookFine(e.target.value)} />
+              </div>
+              <div>
+                <label for=${"edit-book-end-date-" + editingBook.id}>Available until</label>
+                <input id=${"edit-book-end-date-" + editingBook.id} type="date" value=${editBookEndDate} onInput=${(e) => setEditBookEndDate(e.target.value)} />
+              </div>
+            </div>
+            ${editBookMessage && html`<p class="err" role="alert">${editBookMessage}</p>`}
+          </div>
         </div>
-      </div>
-    </section>`,
+        <div class="admin-book-detail-footer">
+          <span>BOOK ID · ${editingBook.id}</span>
+          <div class="admin-book-detail-actions">
+            <button class="btn alt" type="button" onClick=${closeBookEditor}>Cancel</button>
+            <button class="btn" type="button" onClick=${saveBookEdits}>Save changes</button>
+          </div>
+        </div>
+      </section>
+    </div>`,
     document.body,
     )}
     ${acc &&
