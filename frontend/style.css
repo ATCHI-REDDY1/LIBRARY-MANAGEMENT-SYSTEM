@@ -261,10 +261,12 @@ nav .links a.on:after {
 }
 .admin-book-saving-overlay {
   z-index: 100;
+  background: transparent;
+  backdrop-filter: none;
 }
 .admin-book-saving-card {
   align-items: stretch;
-  width: min(360px, 100%);
+  width: min(320px, 100%);
   gap: 14px;
 }
 .admin-book-saving-card b {
