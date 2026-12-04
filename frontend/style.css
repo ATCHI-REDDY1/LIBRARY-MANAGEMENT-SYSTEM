@@ -251,20 +251,6 @@ nav .links a.on:after {
   justify-content: center;
   gap: 12px;
 }
-.indeterminate-progress {
-  height: 6px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--pri) 18%, var(--card));
-}
-.indeterminate-progress span {
-  display: block;
-  width: 38%;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--pri);
-  animation: progress-slide 1.15s ease-in-out infinite;
-}
 @keyframes progress-slide {
   from {
     transform: translateX(-110%);
@@ -273,21 +259,41 @@ nav .links a.on:after {
     transform: translateX(280%);
   }
 }
-.admin-book-saving-state {
-  position: relative;
-  z-index: 1;
+.admin-book-saving-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
   display: grid;
-  gap: 8px;
-  margin-top: 14px;
-  padding: 12px 14px;
-  border: 1px solid rgba(134, 203, 247, 0.3);
-  border-radius: 10px;
-  background: rgba(3, 17, 38, 0.62);
-  color: #f3faff;
+  place-items: center;
+  padding: 24px;
+  background: rgba(248, 248, 245, 0.98);
 }
-.admin-book-saving-state b {
-  font-size: 13px;
-  letter-spacing: 0.04em;
+.admin-book-saving-card {
+  display: grid;
+  width: min(86vw, 1220px);
+  gap: 54px;
+  color: #111;
+  text-align: center;
+}
+.admin-book-saving-card b {
+  font-size: clamp(24px, 3.2vw, 42px);
+  font-weight: 800;
+}
+.admin-book-saving-progress {
+  height: clamp(32px, 5vw, 72px);
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e1e0e5;
+}
+.admin-book-saving-progress span {
+  display: block;
+  width: 36%;
+  height: 100%;
+  border: 3px solid #d6d3ff;
+  border-radius: inherit;
+  background: #7664f5;
+  box-shadow: 0 0 4px rgba(89, 73, 220, 0.35);
+  animation: progress-slide 1.15s ease-in-out infinite;
 }
 .book-success-icon {
   display: grid;
