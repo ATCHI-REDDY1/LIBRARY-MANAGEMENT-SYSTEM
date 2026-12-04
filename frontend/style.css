@@ -251,6 +251,37 @@ nav .links a.on:after {
   justify-content: center;
   gap: 12px;
 }
+.book-saving-card {
+  align-items: stretch;
+  gap: 14px;
+  min-width: min(320px, 100%);
+  text-align: left;
+}
+.book-saving-card b {
+  font-size: 16px;
+}
+.indeterminate-progress {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--pri) 18%, var(--card));
+}
+.indeterminate-progress span {
+  display: block;
+  width: 38%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--pri);
+  animation: progress-slide 1.15s ease-in-out infinite;
+}
+@keyframes progress-slide {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(280%);
+  }
+}
 .book-success-icon {
   display: grid;
   place-items: center;
