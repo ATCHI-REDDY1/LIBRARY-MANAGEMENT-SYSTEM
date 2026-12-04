@@ -1799,6 +1799,29 @@ tbody tr:hover {
   color: #f3faff;
   font-size: 13px;
 }
+.admin-book-edit-modal {
+  width: min(700px, 100%);
+  padding: clamp(18px, 3vw, 26px);
+}
+.admin-book-edit-modal .admin-book-detail-heading {
+  padding-bottom: 14px;
+}
+.admin-book-edit-modal .admin-book-detail-content {
+  gap: clamp(14px, 2.5vw, 22px);
+  padding: 18px 0;
+}
+.admin-book-edit-modal .admin-book-detail-cover .book-cover {
+  width: min(200px, 100%);
+}
+.admin-book-edit-modal .admin-book-detail-description {
+  margin-bottom: 12px;
+}
+.admin-book-edit-modal .admin-book-detail-stats > div {
+  padding: 9px 10px;
+}
+.admin-book-edit-modal .admin-book-detail-footer {
+  padding-top: 12px;
+}
 .admin-book-detail-footer {
   display: flex;
   align-items: center;
