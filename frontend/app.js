@@ -3440,11 +3440,6 @@ function AdminDash({
           </div>
           <button class="x admin-book-detail-close" aria-label="Close edit form" disabled=${savingBook} onClick=${closeBookEditor}>×</button>
         </div>
-        ${savingBook &&
-        html`<div class="admin-book-saving-state" role="status" aria-live="polite">
-          <b>Saving...</b>
-          <div class="indeterminate-progress" aria-hidden="true"><span></span></div>
-        </div>`}
         <div class="admin-book-detail-content">
           <div class="admin-book-detail-cover">
             <${BookCover} src=${editingBook.cover} title=${editingBook.title} />
@@ -3600,6 +3595,18 @@ function AdminDash({
         <div class="book-feedback-card book-feedback-success">
           <span class="book-success-icon" aria-hidden="true">✓</span>
           <b>Book added successfully!</b>
+        </div>
+      </div>`,
+      document.body,
+    )}
+    ${savingBook &&
+    ReactDOM.createPortal(
+      html`<div class="admin-book-saving-overlay" role="status" aria-live="polite">
+        <div class="admin-book-saving-card">
+          <b>Saving...</b>
+          <div class="admin-book-saving-progress" aria-hidden="true">
+            <span></span>
+          </div>
         </div>
       </div>`,
       document.body,
