@@ -3601,8 +3601,8 @@ function AdminDash({
     )}
     ${savingBook &&
     ReactDOM.createPortal(
-      html`<div class="admin-book-saving-overlay" role="status" aria-live="polite">
-        <div class="admin-book-saving-card">
+      html`<div class="book-feedback-overlay admin-book-saving-overlay" role="status" aria-live="polite">
+        <div class="book-feedback-card admin-book-saving-card">
           <b>Saving...</b>
           <div class="admin-book-saving-progress" aria-hidden="true">
             <span></span>
