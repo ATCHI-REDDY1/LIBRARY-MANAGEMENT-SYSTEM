@@ -2,9 +2,34 @@ const { useState, useEffect, useRef } = React;
 const html = htm.bind(React.createElement);
 const API = window.location.port === "5500" ? "http://localhost:3000/api" : "/api";
 const TOKEN_KEY = "lms_token";
+const getAuthToken = () => {
+  const savedToken = localStorage.getItem(TOKEN_KEY);
+  if (savedToken) return savedToken;
+  const sessionToken = sessionStorage.getItem(TOKEN_KEY);
+  if (sessionToken) {
+    localStorage.setItem(TOKEN_KEY, sessionToken);
+    sessionStorage.removeItem(TOKEN_KEY);
+  }
+  return sessionToken;
+};
+const clearAuthToken = () => {
+  localStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(TOKEN_KEY);
+};
+const getAuthRoll = () => {
+  const token = getAuthToken();
+  if (!token) return null;
+  try {
+    const encodedPayload = token.split(".")[0].replace(/-/g, "+").replace(/_/g, "/");
+    const paddedPayload = encodedPayload.padEnd(Math.ceil(encodedPayload.length / 4) * 4, "=");
+    return JSON.parse(atob(paddedPayload)).roll || null;
+  } catch {
+    return null;
+  }
+};
 const request = async (path, options) => {
   let r;
-  const token = sessionStorage.getItem(TOKEN_KEY);
+  const token = getAuthToken();
   try {
     r = await fetch(API + path, {
       ...options,
@@ -22,7 +47,7 @@ const request = async (path, options) => {
   if (!r.ok) {
     // An expired or invalid login: go back to the login page.
     if (r.status === 401 && !path.startsWith("/auth/")) {
-      sessionStorage.removeItem(TOKEN_KEY);
+      clearAuthToken();
       window.location.reload();
     }
     throw Object.assign(new Error((data && data.error) || "Request failed (" + r.status + ")"), { status: r.status });
@@ -31,7 +56,7 @@ const request = async (path, options) => {
 };
 const pdfRequest = async (path, options) => {
   let response;
-  const token = sessionStorage.getItem(TOKEN_KEY);
+  const token = getAuthToken();
   try {
     response = await fetch(API + path, {
       ...options,
@@ -48,7 +73,7 @@ const pdfRequest = async (path, options) => {
       // The server may return a non-JSON error body.
     }
     if (response.status === 401) {
-      sessionStorage.removeItem(TOKEN_KEY);
+      clearAuthToken();
       window.location.reload();
     }
     throw new Error((data && data.error) || "PDF request failed (" + response.status + ").");
@@ -586,7 +611,8 @@ function Auth({ onLogin }) {
           method: "POST",
           body: JSON.stringify({ identifier: id, password: f.pw }),
         });
-        sessionStorage.setItem(TOKEN_KEY, result.token);
+        localStorage.setItem(TOKEN_KEY, result.token);
+        sessionStorage.removeItem(TOKEN_KEY);
         return await onLogin(result.user);
       } catch (e) {
         return setErr(e.message);
@@ -4074,9 +4100,41 @@ function App() {
     setStorage(next.storage);
     setHydrated(true);
   };
+  useEffect(() => {
+    const savedRoll = getAuthRoll();
+    if (!savedRoll) {
+      clearAuthToken();
+      return;
+    }
+    let active = true;
+    setPageLoading(true);
+    request("/state")
+      .then((state) => {
+        if (!active) return;
+        const restoredUser = (state.users || []).find(
+          (candidate) => String(candidate.roll).toLowerCase() === String(savedRoll).toLowerCase(),
+        );
+        if (!restoredUser) {
+          clearAuthToken();
+          return;
+        }
+        applyState(state);
+        setMe(restoredUser.roll);
+        setView("home");
+      })
+      .catch((error) => {
+        if (active) setLoadError("Could not restore your session: " + error.message);
+      })
+      .finally(() => {
+        if (active) setPageLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const user = users.find((u) => u.roll === me);
   // Forget the login token once the last save (e.g. the "Logged out" entry) has gone out.
-  const signOut = () => setTimeout(() => saveChain.current.then(() => sessionStorage.removeItem(TOKEN_KEY)), 150);
+  const signOut = () => setTimeout(() => saveChain.current.then(clearAuthToken), 150);
   useEffect(() => {
     document.documentElement.dataset.theme = pref.theme;
     document.documentElement.lang = pref.lang;
