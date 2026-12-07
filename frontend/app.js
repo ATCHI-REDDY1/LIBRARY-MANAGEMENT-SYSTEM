@@ -310,7 +310,7 @@ const readBooksFromPdf = async (file) => {
     }
     return records;
   } finally {
-    await pdf.destroy();
+    await loadingTask.destroy();
   }
 };
 const extractPdfCover = async (file) => {
@@ -337,7 +337,7 @@ const extractPdfCover = async (file) => {
       pageCanvas.width = 0;
       pageCanvas.height = 0;
     }
-    await pdf.destroy();
+    await loadingTask.destroy();
   }
 };
 const DEFAULT_PREF = { lang: "en", theme: "dark" };
