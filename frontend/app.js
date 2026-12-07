@@ -3679,6 +3679,9 @@ function NotifBody({ notes, onDismiss }) {
 }
 
 function ViewBody({ user, users, books, issues, fines, onClose }) {
+  const [activityChartType, setActivityChartType] = useState("bar");
+  const [activityXAxisLabel, setActivityXAxisLabel] = useState("Library metrics");
+  const [activityYAxisLabel, setActivityYAxisLabel] = useState("Count");
   const admin = user.role === "admin";
   const unpaid = fines.filter((f) => !f.paid && (admin || f.roll === user.roll));
   const owed = unpaid.reduce((s, f) => s + Number(f.amount || 0), 0);
@@ -3691,7 +3694,22 @@ function ViewBody({ user, users, books, issues, fines, onClose }) {
     ["Issued", issues.filter((x) => x.accepted).length],
     ["Pending requests", issues.filter((x) => !x.accepted).length],
   ];
-  const activityMax = Math.max(...activity.map(([, value]) => value), 1);
+  const activityMax = Math.max(...activity.map(([, value]) => Number(value) || 0), 1);
+  const chart = { width: 560, height: 330, left: 62, right: 540, top: 20, bottom: 258 };
+  const chartPoints = activity.map(([label, value], index) => ({
+    label,
+    value: Number(value) || 0,
+    x: chart.left + ((index + 0.5) * (chart.right - chart.left)) / activity.length,
+    y: chart.bottom - ((Number(value) || 0) / activityMax) * (chart.bottom - chart.top),
+  }));
+  const chartLine = chartPoints.map((point) => `${point.x},${point.y}`).join(" ");
+  const chartTickCount = Math.min(5, activityMax + 1);
+  const chartTicks = Array.from({ length: chartTickCount }, (_, index) => ({
+    value: chartTickCount === activityMax + 1
+      ? activityMax - index
+      : Math.round((activityMax * (chartTickCount - 1 - index)) / (chartTickCount - 1)),
+    y: chart.top + ((chart.bottom - chart.top) * index) / (chartTickCount - 1),
+  }));
   const fineTotal = owed + paidFines;
   const tiles = [
     ["📚", books.length, "Books in catalog"],
@@ -3707,24 +3725,91 @@ function ViewBody({ user, users, books, issues, fines, onClose }) {
     ${admin
       ? html`<div class="analytics-charts">
           <section class="analytics-chart" aria-labelledby="analytics-activity-title">
-            <h3 id="analytics-activity-title">Library activity</h3>
-            <div class="analytics-bar-chart">
-              ${activity.map(
-                ([label, value]) => html`<div class="analytics-bar-row" key=${label}>
-                  <div class="analytics-bar-label"><span>${label}</span><b>${value}</b></div>
-                  <div
-                    class="analytics-bar-track"
-                    role="meter"
-                    aria-label=${label}
-                    aria-valuemin="0"
-                    aria-valuemax=${activityMax}
-                    aria-valuenow=${value}
-                    aria-valuetext=${`${value} ${label}`}
+            <div class="analytics-chart-heading">
+              <h3 id="analytics-activity-title">Library activity</h3>
+              <label class="analytics-chart-type">
+                <span>Graph type</span>
+                <select
+                  aria-label="Select library activity graph type"
+                  value=${activityChartType}
+                  onChange=${(event) => setActivityChartType(event.target.value)}
+                >
+                  <option value="bar">Bar</option>
+                  <option value="line">Line</option>
+                  <option value="area">Area</option>
+                </select>
+              </label>
+            </div>
+            <div class="analytics-axis-controls">
+              <label>
+                <span>X-axis label</span>
+                <input
+                  type="text"
+                  value=${activityXAxisLabel}
+                  onInput=${(event) => setActivityXAxisLabel(event.target.value)}
+                  aria-label="X-axis label"
+                />
+              </label>
+              <label>
+                <span>Y-axis label</span>
+                <input
+                  type="text"
+                  value=${activityYAxisLabel}
+                  onInput=${(event) => setActivityYAxisLabel(event.target.value)}
+                  aria-label="Y-axis label"
+                />
+              </label>
+            </div>
+            <div class="analytics-plot-wrap">
+              <svg
+                class=${"analytics-plot analytics-plot-" + activityChartType}
+                viewBox=${`0 0 ${chart.width} ${chart.height}`}
+                role="img"
+                aria-label=${`${activityChartType} chart of library activity`}
+              >
+                <title>Library activity ${activityChartType} chart</title>
+                <desc>${activity.map(([label, value]) => `${label}: ${value}`).join(", ")}</desc>
+                <defs>
+                  <linearGradient id="analyticsBarGradient" x1="0" x2="0" y1="0" y2="1">
+                    <stop offset="0%" stop-color="#63e3ff"></stop>
+                    <stop offset="100%" stop-color="#24a9d2"></stop>
+                  </linearGradient>
+                </defs>
+                ${chartTicks.map((tick) => html`<g class="analytics-gridline" key=${"tick-" + tick.y}>
+                  <line x1=${chart.left} y1=${tick.y} x2=${chart.right} y2=${tick.y}></line>
+                  <text x=${chart.left - 10} y=${tick.y + 4} text-anchor="end">${tick.value}</text>
+                </g>`)}
+                <line class="analytics-axis-line" x1=${chart.left} y1=${chart.top} x2=${chart.left} y2=${chart.bottom}></line>
+                <line class="analytics-axis-line" x1=${chart.left} y1=${chart.bottom} x2=${chart.right} y2=${chart.bottom}></line>
+                ${activityChartType === "bar" &&
+                chartPoints.map((point, index) => html`<g key=${point.label}>
+                  <rect
+                    class=${"analytics-bar-mark analytics-bar-mark-" + index}
+                    x=${point.x - 26}
+                    y=${point.y}
+                    width="52"
+                    height=${Math.max(0, chart.bottom - point.y)}
+                    rx="7"
                   >
-                    <div class="analytics-bar-fill" style=${{ width: `${(value / activityMax) * 100}%` }}></div>
-                  </div>
-                </div>`,
-              )}
+                    <title>${point.label}: ${point.value}</title>
+                  </rect>
+                  <text class="analytics-point-value" x=${point.x} y=${Math.max(chart.top + 13, point.y - 8)} text-anchor="middle">${point.value}</text>
+                </g>`)}
+                ${activityChartType === "area" &&
+                html`<polygon class="analytics-area-fill" points=${chartPoints.map((point) => `${point.x},${point.y}`).join(" ") + ` ${chartPoints[chartPoints.length - 1].x},${chart.bottom} ${chartPoints[0].x},${chart.bottom}`}></polygon>`}
+                ${activityChartType !== "bar" &&
+                html`<polyline class="analytics-line-mark" points=${chartLine}></polyline>`}
+                ${activityChartType !== "bar" &&
+                chartPoints.map((point) => html`<g key=${point.label}>
+                  <circle class="analytics-point-mark" cx=${point.x} cy=${point.y} r="5">
+                    <title>${point.label}: ${point.value}</title>
+                  </circle>
+                  <text class="analytics-point-value" x=${point.x} y=${Math.max(chart.top + 13, point.y - 10)} text-anchor="middle">${point.value}</text>
+                </g>`)}
+                ${chartPoints.map((point) => html`<text class="analytics-x-tick" key=${"label-" + point.label} x=${point.x} y=${chart.bottom + 22} text-anchor="middle">${point.label}</text>`)}
+                <text class="analytics-axis-title" x=${(chart.left + chart.right) / 2} y=${chart.height - 8} text-anchor="middle">${activityXAxisLabel || " "}</text>
+                <text class="analytics-axis-title" transform=${`translate(17 ${(chart.top + chart.bottom) / 2}) rotate(-90)`} text-anchor="middle">${activityYAxisLabel || " "}</text>
+              </svg>
             </div>
           </section>
           <section class="analytics-chart" aria-labelledby="analytics-fines-title">
