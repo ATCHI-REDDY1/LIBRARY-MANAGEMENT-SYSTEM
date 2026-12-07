@@ -3678,7 +3678,7 @@ function NotifBody({ notes, onDismiss }) {
     : html`<p class="mut">No notifications right now.</p>`;
 }
 
-function ViewBody({ user, users, books, issues, fines, onClose }) {
+function ViewBody({ user, users, books, bookings, issues, fines, onClose }) {
   const [activityChartType, setActivityChartType] = useState("bar");
   const [activityXAxisLabel, setActivityXAxisLabel] = useState("Library metrics");
   const [activityYAxisLabel, setActivityYAxisLabel] = useState("Count");
@@ -3687,7 +3687,9 @@ function ViewBody({ user, users, books, issues, fines, onClose }) {
   const owed = unpaid.reduce((s, f) => s + Number(f.amount || 0), 0);
   const paidFines = fines.filter((f) => f.paid).reduce((sum, fine) => sum + Number(fine.amount || 0), 0);
   const mine = books.filter((b) => b.by === user.roll);
-  const totalBookCount = books.reduce((sum, book) => sum + (book.total ?? cp(book)), 0);
+  const totalBookCount = books.reduce((sum, book) => sum + (Number(tot(book, bookings)) || 0), 0);
+  const availableBookCount = books.reduce((sum, book) => sum + (Number(cp(book)) || 0), 0);
+  const issuedBookCount = Math.max(0, totalBookCount - availableBookCount);
   const activity = [
     ["Total books", totalBookCount],
     ["Students", users.filter((u) => u.role !== "admin").length],
@@ -3835,6 +3837,27 @@ function ViewBody({ user, users, books, issues, fines, onClose }) {
               <span><i class="analytics-legend-unpaid"></i>Unpaid <b>₹${owed}</b></span>
             </div>
             <p class="analytics-fine-total">Total fines <b>₹${fineTotal}</b></p>
+            <div class="analytics-book-collection">
+              <h4>Book collection</h4>
+              <div class="analytics-book-stats">
+                <div class="analytics-book-stat analytics-book-stat-total">
+                  <span>Total copies</span>
+                  <strong>${totalBookCount}</strong>
+                </div>
+                <div class="analytics-book-stat">
+                  <span>Titles</span>
+                  <strong>${books.length}</strong>
+                </div>
+                <div class="analytics-book-stat">
+                  <span>Available</span>
+                  <strong>${availableBookCount}</strong>
+                </div>
+                <div class="analytics-book-stat">
+                  <span>Issued</span>
+                  <strong>${issuedBookCount}</strong>
+                </div>
+              </div>
+            </div>
           </section>
         </div>`
       : html`<div class="vgrid">
@@ -4271,6 +4294,7 @@ function App() {
         user=${user}
         users=${users}
         books=${books}
+        bookings=${bookings}
         issues=${issues}
         fines=${fines}
         onClose=${() => setPan(null)}
