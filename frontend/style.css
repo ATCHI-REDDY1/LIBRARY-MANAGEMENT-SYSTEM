@@ -1582,7 +1582,7 @@ tbody tr:hover {
   width: min(100%, 112px);
   height: 150px;
   aspect-ratio: auto;
-  object-fit: cover;
+  object-fit: contain;
   border-radius: 5px;
   border-color: rgba(145, 221, 255, 0.68);
   background: linear-gradient(145deg, #163c68, #08152c);
