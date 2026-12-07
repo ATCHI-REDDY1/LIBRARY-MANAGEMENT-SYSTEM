@@ -3690,11 +3690,13 @@ function ViewBody({ user, users, books, bookings, issues, fines, onClose }) {
   const totalBookCount = books.reduce((sum, book) => sum + (Number(tot(book, bookings)) || 0), 0);
   const availableBookCount = books.reduce((sum, book) => sum + (Number(cp(book)) || 0), 0);
   const issuedBookCount = Math.max(0, totalBookCount - availableBookCount);
+  const totalStudentCount = users.filter((u) => u.role !== "admin").length;
+  const pendingRequestCount = issues.filter((issue) => !issue.accepted).length;
   const activity = [
     ["Total books", totalBookCount],
-    ["Students", users.filter((u) => u.role !== "admin").length],
+    ["Students", totalStudentCount],
     ["Issued", issues.filter((x) => x.accepted).length],
-    ["Pending requests", issues.filter((x) => !x.accepted).length],
+    ["Pending requests", pendingRequestCount],
   ];
   const activityMax = Math.max(...activity.map(([, value]) => Number(value) || 0), 1);
   const chart = { width: 560, height: 330, left: 62, right: 540, top: 20, bottom: 258 };
@@ -3838,10 +3840,10 @@ function ViewBody({ user, users, books, bookings, issues, fines, onClose }) {
             </div>
             <p class="analytics-fine-total">Total fines <b>₹${fineTotal}</b></p>
             <div class="analytics-book-collection">
-              <h4>Book collection</h4>
+              <h4>Library Collection</h4>
               <div class="analytics-book-stats">
                 <div class="analytics-book-stat analytics-book-stat-total">
-                  <span>Total copies</span>
+                  <span>Total books</span>
                   <strong>${totalBookCount}</strong>
                 </div>
                 <div class="analytics-book-stat">
@@ -3855,6 +3857,14 @@ function ViewBody({ user, users, books, bookings, issues, fines, onClose }) {
                 <div class="analytics-book-stat">
                   <span>Issued</span>
                   <strong>${issuedBookCount}</strong>
+                </div>
+                <div class="analytics-book-stat">
+                  <span>Total students</span>
+                  <strong>${totalStudentCount}</strong>
+                </div>
+                <div class="analytics-book-stat">
+                  <span>Pending requests</span>
+                  <strong>${pendingRequestCount}</strong>
                 </div>
               </div>
             </div>
