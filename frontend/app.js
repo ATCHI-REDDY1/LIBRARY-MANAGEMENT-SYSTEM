@@ -2,6 +2,7 @@ const { useState, useEffect, useRef } = React;
 const html = htm.bind(React.createElement);
 const API = window.location.port === "5500" ? "http://localhost:3000/api" : "/api";
 const TOKEN_KEY = "lms_token";
+const AUTH_ROLL_KEY = "lms_auth_roll";
 const getAuthToken = () => {
   const savedToken = localStorage.getItem(TOKEN_KEY);
   if (savedToken) return savedToken;
@@ -14,9 +15,12 @@ const getAuthToken = () => {
 };
 const clearAuthToken = () => {
   localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(AUTH_ROLL_KEY);
   sessionStorage.removeItem(TOKEN_KEY);
 };
 const getAuthRoll = () => {
+  const savedRoll = localStorage.getItem(AUTH_ROLL_KEY);
+  if (savedRoll) return savedRoll;
   const token = getAuthToken();
   if (!token) return null;
   try {
@@ -612,6 +616,7 @@ function Auth({ onLogin }) {
           body: JSON.stringify({ identifier: id, password: f.pw }),
         });
         localStorage.setItem(TOKEN_KEY, result.token);
+        localStorage.setItem(AUTH_ROLL_KEY, result.user.roll);
         sessionStorage.removeItem(TOKEN_KEY);
         return await onLogin(result.user);
       } catch (e) {
