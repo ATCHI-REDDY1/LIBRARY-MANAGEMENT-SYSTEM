@@ -153,15 +153,13 @@ nav .links a.on:after {
   animation: draw 0.4s var(--ease) both;
 }
 nav .links a.home-nav-link {
-  color: #f3cb78;
-  background: rgba(224, 176, 90, 0.12);
-  border: 1px solid rgba(224, 176, 90, 0.34);
-  font-weight: 800;
+  color: #0a1530;
+  background: var(--pri);
+  font-weight: 700;
 }
 nav .links a.home-nav-link:hover {
-  color: #ffe4a3;
-  background: rgba(224, 176, 90, 0.2);
-  border-color: rgba(224, 176, 90, 0.62);
+  color: #fff;
+  background: var(--pri-d);
 }
 
 /* ---------- Buttons ---------- */
