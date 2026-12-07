@@ -24,7 +24,7 @@ if (!process.env.AUTH_SECRET && !SUPABASE_AUTH_SECRET)
   console.warn("AUTH_SECRET is not set and no stable Supabase key is available; sessions will reset after restart.");
 // Signing up with a LIB number needs this code. Empty means administrator signup is off.
 const ADMIN_SIGNUP_CODE = process.env.ADMIN_SIGNUP_CODE || "";
-const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const TOKEN_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
 const LOCK_MS = 15 * 60 * 1000;
 const EMPTY_STATE = {
