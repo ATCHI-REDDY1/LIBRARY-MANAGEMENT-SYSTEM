@@ -2742,6 +2742,34 @@ function AdminDash({
               ${visibleBookings.map((x) => {
                 const student = profileOf(x.roll);
                 return html`<article class="student-card booking-card" key=${x.id}>
+                  <button
+                    type="button"
+                    class="booking-card-delete"
+                    aria-label=${"Delete booking for " + (x.name || student.name || x.roll || "student")}
+                    title="Delete booking"
+                    onClick=${() => {
+                      setBookings(bookings.filter((booking) => booking.id !== x.id));
+                      log(
+                        "admin",
+                        user.name,
+                        'Removed booking for "' +
+                          (x.name || student.name || x.roll) +
+                          '" (' +
+                          x.roll +
+                          ') for "' +
+                          (x.title || "book") +
+                          '"',
+                      );
+                    }}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M4 7h16"></path>
+                      <path d="M10 11v6"></path>
+                      <path d="M14 11v6"></path>
+                      <path d="M5 7l1 14h12l1-14"></path>
+                      <path d="M9 7V4h6v3"></path>
+                    </svg>
+                  </button>
                   <div class="student-card-details">
                     <p><span>Name:</span> <strong>${x.name || student.name || "-"}</strong></p>
                     <p><span>Roll No:</span> <strong>${x.roll || "-"}</strong></p>
