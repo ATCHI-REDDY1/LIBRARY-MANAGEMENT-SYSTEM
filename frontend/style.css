@@ -1898,6 +1898,10 @@ tbody tr:hover {
   border-radius: 16px;
   background: rgba(42, 116, 173, 0.12);
 }
+.analytics-chart[aria-labelledby="analytics-fines-title"] {
+  display: flex;
+  flex-direction: column;
+}
 .analytics-chart-heading {
   display: flex;
   align-items: flex-start;
@@ -2097,7 +2101,7 @@ tbody tr:hover {
   color: #effaff;
 }
 .analytics-book-collection {
-  margin-top: 18px;
+  margin-top: auto;
   padding-top: 15px;
   border-top: 1px solid rgba(134, 203, 247, 0.2);
 }
