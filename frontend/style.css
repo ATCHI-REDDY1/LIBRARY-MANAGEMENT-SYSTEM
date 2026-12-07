@@ -1546,36 +1546,6 @@ tbody tr:hover {
   color: #eaf7ff;
   transition: border-color 0.2s, box-shadow 0.2s, transform 0.2s var(--ease);
 }
-.admin-book-edit {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 2;
-  display: grid;
-  width: 34px;
-  height: 34px;
-  place-items: center;
-  padding: 0;
-  border: 1px solid rgba(126, 219, 255, 0.38);
-  border-radius: 50%;
-  background: rgba(4, 24, 52, 0.92);
-  color: #bdeaff;
-  cursor: pointer;
-  box-shadow: 0 5px 16px rgba(0, 7, 22, 0.28);
-}
-.admin-book-edit:hover {
-  background: #278ac8;
-  color: #fff;
-}
-.admin-book-edit svg {
-  width: 17px;
-  height: 17px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
 .admin-book-card:hover {
   transform: translateY(-3px);
   border-color: #83dcff;
