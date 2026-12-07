@@ -2008,6 +2008,36 @@ tbody tr:hover {
   border: 1px solid var(--bd);
   border-radius: 12px;
 }
+.booking-card {
+  position: relative;
+}
+.booking-card-delete {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+}
+.booking-card-delete:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+.booking-card-delete svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .student-card-details {
   display: grid;
   flex: 1;
