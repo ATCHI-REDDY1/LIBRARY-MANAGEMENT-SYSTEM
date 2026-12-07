@@ -3687,15 +3687,17 @@ function ViewBody({ user, users, books, bookings, issues, fines, onClose }) {
   const owed = unpaid.reduce((s, f) => s + Number(f.amount || 0), 0);
   const paidFines = fines.filter((f) => f.paid).reduce((sum, fine) => sum + Number(fine.amount || 0), 0);
   const mine = books.filter((b) => b.by === user.roll);
-  const totalBookCount = books.reduce((sum, book) => sum + (Number(tot(book, bookings)) || 0), 0);
-  const availableBookCount = books.reduce((sum, book) => sum + (Number(cp(book)) || 0), 0);
-  const issuedBookCount = Math.max(0, totalBookCount - availableBookCount);
+  const totalBookCount = books.length;
+  const availableBookCount = books.filter((book) => Number(cp(book)) > 0).length;
+  const issuedBookCount = books.filter(
+    (book) => Number(tot(book, bookings)) > Number(cp(book)),
+  ).length;
   const totalStudentCount = users.filter((u) => u.role !== "admin").length;
   const pendingRequestCount = issues.filter((issue) => !issue.accepted).length;
   const activity = [
     ["Total books", totalBookCount],
     ["Students", totalStudentCount],
-    ["Issued", issues.filter((x) => x.accepted).length],
+    ["Issued books", issuedBookCount],
     ["Pending requests", pendingRequestCount],
   ];
   const activityMax = Math.max(...activity.map(([, value]) => Number(value) || 0), 1);
@@ -3853,15 +3855,11 @@ function ViewBody({ user, users, books, bookings, issues, fines, onClose }) {
                   <strong>${totalBookCount}</strong>
                 </div>
                 <div class="analytics-book-stat">
-                  <span>Titles</span>
-                  <strong>${books.length}</strong>
-                </div>
-                <div class="analytics-book-stat">
-                  <span>Available</span>
+                  <span>Available books</span>
                   <strong>${availableBookCount}</strong>
                 </div>
                 <div class="analytics-book-stat">
-                  <span>Issued</span>
+                  <span>Issued books</span>
                   <strong>${issuedBookCount}</strong>
                 </div>
                 <div class="analytics-book-stat">
