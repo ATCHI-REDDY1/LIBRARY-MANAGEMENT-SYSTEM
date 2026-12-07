@@ -2105,7 +2105,6 @@ function AdminDash({
   log,
   history,
   onBack,
-  onViewAnalytics,
   storage,
   setStorage,
   onStateVersion,
@@ -3423,9 +3422,6 @@ function AdminDash({
         >
           ${importingBooks ? "Reading PDF…" : "Upload PDF"}
         </button>
-        <button class="btn" type="button" onClick=${onViewAnalytics}>
-          📊 View Analytics
-        </button>
       </div>`}
     </div>
     ${page === "dash" && bookImportMessage &&
@@ -4177,7 +4173,6 @@ function App() {
               onStateVersion=${(version) => {
                 versionRef.current = version;
               }}
-              onViewAnalytics=${() => setPan("view")}
               onBack=${() => setView("home")}
             />`
           : html`<${Dashboard}
