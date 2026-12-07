@@ -4060,7 +4060,7 @@ function App() {
         </div>
       </div>
       <div class="links">
-        <a onClick=${() => go("home")}>${t.home}</a>
+        <a class="home-nav-link" onClick=${() => go("home")}>${t.home}</a>
       </div>
       <div style=${{ display: "flex", alignItems: "center", gap: 10 }}>
         ${user.role === "admin"
