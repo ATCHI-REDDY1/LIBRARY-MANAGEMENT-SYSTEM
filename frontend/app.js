@@ -2951,21 +2951,6 @@ function AdminDash({
               ${visibleCatalogBooks.map(
                 (b) =>
                   html`<article class="student-card book-card admin-book-card" key=${b.id} data-book-id=${String(b.id)}>
-                    <button
-                      type="button"
-                      class="admin-book-edit"
-                      aria-label=${"Edit " + b.title}
-                      title="Edit book information"
-                      onClick=${(e) => {
-                        e.stopPropagation();
-                        setSelectedBookId(b.id);
-                      }}
-                    >
-                      <svg viewBox="0 0 24 24" aria-hidden="true">
-                        <path d="M12 20h9"></path>
-                        <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z"></path>
-                      </svg>
-                    </button>
                     <div
                       class="admin-book-open"
                       role="button"
