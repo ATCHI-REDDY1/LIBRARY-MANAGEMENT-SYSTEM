@@ -313,6 +313,33 @@ const readBooksFromPdf = async (file) => {
     await pdf.destroy();
   }
 };
+const extractPdfCover = async (file) => {
+  const pdfjs = await import(PDFJS_MODULE_SRC);
+  pdfjs.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_SRC;
+  const loadingTask = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+  const pdf = await loadingTask.promise;
+  let pageCanvas;
+  try {
+    if (!pdf.numPages) throw new Error("The selected PDF has no pages.");
+    const page = await pdf.getPage(1);
+    const baseViewport = page.getViewport({ scale: 1 });
+    const scale = Math.min(1.5, 1400 / Math.max(baseViewport.width, baseViewport.height));
+    const viewport = page.getViewport({ scale });
+    pageCanvas = document.createElement("canvas");
+    pageCanvas.width = Math.ceil(viewport.width);
+    pageCanvas.height = Math.ceil(viewport.height);
+    const pageContext = pageCanvas.getContext("2d");
+    if (!pageContext) throw new Error("Could not prepare the PDF cover page.");
+    await page.render({ canvasContext: pageContext, viewport }).promise;
+    return await squareCoverFromImage(pageCanvas);
+  } finally {
+    if (pageCanvas) {
+      pageCanvas.width = 0;
+      pageCanvas.height = 0;
+    }
+    await pdf.destroy();
+  }
+};
 const DEFAULT_PREF = { lang: "en", theme: "dark" };
 // The server stores preferences as {} on a fresh database; without merging in the
 // defaults, T[pref.lang] is undefined and the app crashes right after login.
@@ -447,6 +474,29 @@ function BookCover({ src, title }) {
   return html`<img class="book-cover" src=${src} alt=${title + " cover"} />`;
 }
 
+async function squareCoverFromImage(image) {
+  const imageWidth = image.naturalWidth || image.width;
+  const imageHeight = image.naturalHeight || image.height;
+  if (!imageWidth || !imageHeight) throw new Error("The selected cover image is empty or invalid.");
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1024;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Your browser could not process the cover image.");
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  const scale = Math.min(canvas.width / imageWidth, canvas.height / imageHeight);
+  const width = imageWidth * scale;
+  const height = imageHeight * scale;
+  context.drawImage(image, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+
+  const pngCover = canvas.toDataURL("image/png");
+  if (pngCover.length <= 250_000) return pngCover;
+  for (const quality of [0.9, 0.84, 0.78, 0.7, 0.62, 0.55]) {
+    const compressed = canvas.toDataURL("image/jpeg", quality);
+    if (compressed.length <= 250_000) return compressed;
+  }
+  throw new Error("Could not resize the cover small enough. Choose a smaller image.");
+}
 async function squareCoverFromFile(file) {
   if (!file.type.startsWith("image/")) throw new Error("Choose an image file for the book cover.");
   if (file.size > 10 * 1024 * 1024) throw new Error("Book cover image must be smaller than 10 MB.");
@@ -466,26 +516,7 @@ async function squareCoverFromFile(file) {
     loadedImage.onload = () => resolve(loadedImage);
     loadedImage.src = imageData;
   });
-  if (!image.naturalWidth || !image.naturalHeight) throw new Error("The selected cover image is empty or invalid.");
-
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 1024;
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("Your browser could not process the cover image.");
-  context.fillStyle = "#fff";
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  const scale = Math.min(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight);
-  const width = image.naturalWidth * scale;
-  const height = image.naturalHeight * scale;
-  context.drawImage(image, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
-
-  const pngCover = canvas.toDataURL("image/png");
-  if (pngCover.length <= 250_000) return pngCover;
-  for (const quality of [0.9, 0.84, 0.78, 0.7, 0.62, 0.55]) {
-    const compressed = canvas.toDataURL("image/jpeg", quality);
-    if (compressed.length <= 250_000) return compressed;
-  }
-  throw new Error("Could not resize the cover small enough. Choose a smaller image.");
+  return squareCoverFromImage(image);
 }
 
 const YEARS = ["1st Year", "2nd Year", "3rd Year", "4th Year"];
@@ -2390,10 +2421,31 @@ function AdminDash({
     try {
       const result = await uploadBookPdf(book.id, file);
       onStateVersion(result.version);
+      let extractedCover = "";
+      let uploadMessage = "PDF uploaded and available in Digital Library.";
+      let status = "done";
+      try {
+        extractedCover = await extractPdfCover(file);
+        uploadMessage = "PDF uploaded; first-page cover assigned to " + book.title + ".";
+      } catch (error) {
+        status = "warning";
+        uploadMessage = "PDF uploaded, but cover extraction failed: " + error.message;
+      }
       setBooks((current) =>
-        current.map((item) => (item.id === book.id ? { ...item, pdfId: result.pdfId } : item)),
+        current.map((item) =>
+          item.id === book.id
+            ? {
+                ...item,
+                pdfId: result.pdfId,
+                ...(extractedCover ? { cover: extractedCover } : {}),
+              }
+            : item,
+        ),
       );
-      setBookPdfUploads((current) => ({ ...current, [book.id]: { status: "done" } }));
+      setBookPdfUploads((current) => ({
+        ...current,
+        [book.id]: { status, message: uploadMessage },
+      }));
     } catch (error) {
       setBookPdfUploads((current) => ({
         ...current,
@@ -2437,37 +2489,54 @@ function AdminDash({
         nextBookId++;
         return book;
       });
-      const coverCount = importedBooks.filter((book) => book.cover).length;
       const nextBooks = [...books];
+      const existingByTitle = new Map();
       const existingByKey = new Map();
+      const normalizeImportValue = (value) =>
+        String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+      const importTitleKey = (book) => normalizeImportValue(book.title);
       const importKey = (book) =>
-        [book.title, book.author]
-          .map((value) => String(value || "").trim().toLowerCase().replace(/\s+/g, " "))
-          .join("\u0000");
+        [importTitleKey(book), normalizeImportValue(book.author)].join("\u0000");
       nextBooks.forEach((book, index) => {
+        const title = importTitleKey(book);
+        if (!existingByTitle.has(title)) existingByTitle.set(title, []);
+        existingByTitle.get(title).push(index);
         const key = importKey(book);
         if (!existingByKey.has(key)) existingByKey.set(key, []);
         existingByKey.get(key).push(index);
       });
       let addedCount = 0;
       let updatedCount = 0;
+      let appliedCoverCount = 0;
       for (const importedBook of importedBooks) {
         const key = importKey(importedBook);
-        const matchingIndices = existingByKey.get(key);
+        const titleMatches = existingByTitle.get(importTitleKey(importedBook));
+        const matchingIndices =
+          existingByKey.get(key) ||
+          (titleMatches && titleMatches.length === 1 ? titleMatches : null);
         if (matchingIndices) {
           for (const index of matchingIndices) {
+            const existingBook = nextBooks[index];
+            const addCover = Boolean(importedBook.cover && !existingBook.cover);
             nextBooks[index] = {
-              ...nextBooks[index],
+              ...existingBook,
               title: importedBook.title,
               author: importedBook.author,
               cat: importedBook.cat,
-              ...(importedBook.cover ? { cover: importedBook.cover } : {}),
+              ...(addCover ? { cover: importedBook.cover } : {}),
             };
+            if (addCover) appliedCoverCount++;
           }
           updatedCount++;
         } else {
-          existingByKey.set(key, [nextBooks.length]);
+          const newIndex = nextBooks.length;
+          existingByKey.set(key, [newIndex]);
+          if (!existingByTitle.has(importTitleKey(importedBook))) {
+            existingByTitle.set(importTitleKey(importedBook), []);
+          }
+          existingByTitle.get(importTitleKey(importedBook)).push(newIndex);
           nextBooks.push(importedBook);
+          if (importedBook.cover) appliedCoverCount++;
           addedCount++;
         }
       }
@@ -2479,13 +2548,13 @@ function AdminDash({
         {
           file: file.name,
           count: importedBooks.length,
-          covers: coverCount,
+          covers: appliedCoverCount,
           added: addedCount,
           updated: updatedCount,
         },
       );
       setBookImportMessage(
-        `Imported ${importedBooks.length} records into Books in Catalog: ${addedCount} added, ${updatedCount} matched and updated, ${coverCount} PDF covers applied. New books start with 1 copy and ₹0/day fine.`,
+        `Imported ${importedBooks.length} records into Books in Catalog: ${addedCount} added, ${updatedCount} matched and updated, ${appliedCoverCount} missing covers added. New books start with 1 copy and ₹0/day fine.`,
       );
     } catch (error) {
       setBookImportError(true);
@@ -3020,7 +3089,9 @@ function AdminDash({
                             </small>
                           </div>`}
                       ${b.pdfId
-                        ? html`<small class="ok">PDF uploaded and available in Digital Library.</small>`
+                        ? html`<small class=${bookPdfUploads[b.id]?.status === "warning" ? "err" : "ok"}>
+                            ${bookPdfUploads[b.id]?.message || "PDF uploaded and available in Digital Library."}
+                          </small>`
                         : html`<div class="book-card-cover-upload">
                             <label>Upload Digital Book PDF</label>
                             <input
