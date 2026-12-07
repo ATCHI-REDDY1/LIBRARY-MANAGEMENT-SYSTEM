@@ -1919,7 +1919,7 @@ tbody tr:hover {
   font-size: 11px;
 }
 .analytics-chart-type select,
-.analytics-axis-controls input {
+.analytics-axis-controls select {
   min-width: 0;
   padding: 7px 9px;
   border: 1px solid rgba(131, 203, 246, 0.32);
