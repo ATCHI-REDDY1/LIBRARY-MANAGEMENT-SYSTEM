@@ -3747,21 +3747,27 @@ function ViewBody({ user, users, books, bookings, issues, fines, onClose }) {
             <div class="analytics-axis-controls">
               <label>
                 <span>X-axis label</span>
-                <input
-                  type="text"
+                <select
                   value=${activityXAxisLabel}
-                  onInput=${(event) => setActivityXAxisLabel(event.target.value)}
+                  onChange=${(event) => setActivityXAxisLabel(event.target.value)}
                   aria-label="X-axis label"
-                />
+                >
+                  <option value="Library metrics">Library metrics</option>
+                  <option value="Activity categories">Activity categories</option>
+                  <option value="Books, students & requests">Books, students & requests</option>
+                </select>
               </label>
               <label>
                 <span>Y-axis label</span>
-                <input
-                  type="text"
+                <select
                   value=${activityYAxisLabel}
-                  onInput=${(event) => setActivityYAxisLabel(event.target.value)}
+                  onChange=${(event) => setActivityYAxisLabel(event.target.value)}
                   aria-label="Y-axis label"
-                />
+                >
+                  <option value="Count">Count</option>
+                  <option value="Number of records">Number of records</option>
+                  <option value="Quantity">Quantity</option>
+                </select>
               </label>
             </div>
             <div class="analytics-plot-wrap">
