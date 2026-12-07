@@ -1928,6 +1928,26 @@ tbody tr:hover {
   color: #f1f8ff;
   font-size: 12px;
 }
+.analytics-axis-controls label {
+  position: relative;
+}
+.analytics-axis-controls select {
+  appearance: none;
+  padding-right: 32px;
+  cursor: pointer;
+  background-image:
+    linear-gradient(45deg, transparent 50%, #bdeaff 50%),
+    linear-gradient(135deg, #bdeaff 50%, transparent 50%);
+  background-position:
+    calc(100% - 15px) 50%,
+    calc(100% - 10px) 50%;
+  background-repeat: no-repeat;
+  background-size: 5px 5px;
+}
+.analytics-axis-controls select option {
+  background: #0b1c38;
+  color: #f1f8ff;
+}
 .analytics-chart-type select {
   min-width: 92px;
 }
