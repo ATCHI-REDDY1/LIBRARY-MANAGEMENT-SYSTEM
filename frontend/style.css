@@ -1898,6 +1898,109 @@ tbody tr:hover {
   border-radius: 16px;
   background: rgba(42, 116, 173, 0.12);
 }
+.analytics-chart-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.analytics-chart .analytics-chart-heading h3 {
+  margin-bottom: 12px;
+}
+.analytics-chart-type,
+.analytics-axis-controls label {
+  display: grid;
+  gap: 5px;
+  color: #a9cce2;
+  font-size: 11px;
+}
+.analytics-chart-type select,
+.analytics-axis-controls input {
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid rgba(131, 203, 246, 0.32);
+  border-radius: 8px;
+  background: rgba(5, 23, 45, 0.72);
+  color: #f1f8ff;
+  font-size: 12px;
+}
+.analytics-chart-type select {
+  min-width: 92px;
+}
+.analytics-axis-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.analytics-plot-wrap {
+  width: 100%;
+  overflow: hidden;
+}
+.analytics-plot {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.analytics-gridline line {
+  stroke: rgba(165, 205, 230, 0.16);
+  stroke-dasharray: 3 5;
+}
+.analytics-gridline text,
+.analytics-x-tick {
+  fill: #a9cce2;
+  font-family: "Manrope", "Segoe UI", sans-serif;
+  font-size: 10px;
+}
+.analytics-axis-line {
+  stroke: rgba(190, 222, 241, 0.55);
+  stroke-width: 1.2;
+}
+.analytics-axis-title {
+  fill: #d5ecfa;
+  font-family: "Manrope", "Segoe UI", sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+}
+.analytics-bar-mark {
+  fill: url("#analyticsBarGradient");
+}
+.analytics-plot-bar .analytics-bar-mark-1 {
+  fill: #8b9cff;
+}
+.analytics-plot-bar .analytics-bar-mark-2 {
+  fill: #53d5b2;
+}
+.analytics-plot-bar .analytics-bar-mark-3 {
+  fill: #f4bf65;
+}
+.analytics-line-mark {
+  fill: none;
+  stroke: #54d9f3;
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 5px rgba(84, 217, 243, 0.35));
+}
+.analytics-area-fill {
+  fill: rgba(44, 197, 235, 0.18);
+  stroke: none;
+}
+.analytics-plot-area .analytics-line-mark {
+  stroke: #73e5ff;
+}
+.analytics-point-mark {
+  fill: #e8fbff;
+  stroke: #27bddf;
+  stroke-width: 3;
+}
+.analytics-point-value {
+  fill: #f1f8ff;
+  font-family: "Manrope", "Segoe UI", sans-serif;
+  font-size: 10px;
+  font-weight: 800;
+}
 .analytics-chart h3 {
   margin: 0 0 20px;
   color: #e9f7ff;
