@@ -12,13 +12,19 @@ const BCRYPT_ROUNDS = 12;
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
 const BOOK_PDF_DIR = path.join(__dirname, "uploads", "book-pdfs");
 const ADMIN_ID = /^LIB\d{3,5}$/i;
-// Login tokens are signed with AUTH_SECRET. Without it a random secret is used, so
-// everybody has to log in again each time the server restarts.
-const AUTH_SECRET = process.env.AUTH_SECRET || crypto.randomBytes(32).toString("hex");
-if (!process.env.AUTH_SECRET) console.warn("AUTH_SECRET is not set in .env: users must log in again after each restart.");
+// Derive a stable fallback from the server-only Supabase key for deployments with
+// multiple serverless instances. AUTH_SECRET can be set explicitly to override it.
+const SUPABASE_AUTH_SECRET = process.env.SUPABASE_SERVICE_ROLE_KEY
+  ? crypto.createHmac("sha256", process.env.SUPABASE_SERVICE_ROLE_KEY)
+      .update("library-management-session-signing-key")
+      .digest("hex")
+  : "";
+const AUTH_SECRET = process.env.AUTH_SECRET || SUPABASE_AUTH_SECRET || crypto.randomBytes(32).toString("hex");
+if (!process.env.AUTH_SECRET && !SUPABASE_AUTH_SECRET)
+  console.warn("AUTH_SECRET is not set and no stable Supabase key is available; sessions will reset after restart.");
 // Signing up with a LIB number needs this code. Empty means administrator signup is off.
 const ADMIN_SIGNUP_CODE = process.env.ADMIN_SIGNUP_CODE || "";
-const TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
 const LOCK_MS = 15 * 60 * 1000;
 const EMPTY_STATE = {
@@ -441,7 +447,10 @@ function serveFile(res, pathname) {
     return false;
   }
   if (!stat.isFile()) return false;
-  res.writeHead(200, { "Content-Type": MIME_TYPES[path.extname(file).toLowerCase()] || "application/octet-stream" });
+  const extension = path.extname(file).toLowerCase();
+  const headers = { "Content-Type": MIME_TYPES[extension] || "application/octet-stream" };
+  if ([".html", ".js", ".css"].includes(extension)) headers["Cache-Control"] = "no-store";
+  res.writeHead(200, headers);
   res.end(fs.readFileSync(file));
   return true;
 }
