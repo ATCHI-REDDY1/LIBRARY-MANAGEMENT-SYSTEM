@@ -2096,6 +2096,59 @@ tbody tr:hover {
 .analytics-fine-total b {
   color: #effaff;
 }
+.analytics-book-collection {
+  margin-top: 18px;
+  padding-top: 15px;
+  border-top: 1px solid rgba(134, 203, 247, 0.2);
+}
+.analytics-book-collection h4 {
+  margin: 0 0 10px;
+  color: #d8f0ff;
+  font-size: 13px;
+}
+.analytics-book-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.analytics-book-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid rgba(131, 203, 246, 0.2);
+  border-radius: 10px;
+  background: rgba(5, 23, 45, 0.45);
+}
+.analytics-book-stat span {
+  overflow: hidden;
+  color: #a9cce2;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.analytics-book-stat strong {
+  color: #f1f8ff;
+  font-size: 17px;
+  line-height: 1.2;
+}
+.analytics-book-stat-total {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  border-color: rgba(84, 217, 243, 0.38);
+  background: linear-gradient(110deg, rgba(36, 169, 210, 0.2), rgba(5, 23, 45, 0.45));
+}
+.analytics-book-stat-total span {
+  color: #c3edfb;
+  font-size: 12px;
+}
+.analytics-book-stat-total strong {
+  color: #74e6ff;
+  font-size: 22px;
+}
 .analytics-no-data {
   margin: 8px 0 18px;
   color: #9dc3dd;
