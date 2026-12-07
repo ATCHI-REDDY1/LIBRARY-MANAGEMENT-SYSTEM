@@ -239,7 +239,7 @@ const attachPdfBookCovers = async (pdf, records) => {
       const sourceX = Math.round(viewport.width * (0.095 + column * 0.215));
       const sourceY = Math.round(viewport.height * (0.175 + gridRow * 0.275));
       const sourceWidth = Math.round(viewport.width * 0.17);
-      const sourceHeight = Math.round(viewport.height * 0.16);
+      const sourceHeight = Math.round(viewport.height * 0.12);
       const coverCanvas = document.createElement("canvas");
       coverCanvas.width = sourceWidth;
       coverCanvas.height = sourceHeight;
@@ -2517,7 +2517,9 @@ function AdminDash({
         if (matchingIndices) {
           for (const index of matchingIndices) {
             const existingBook = nextBooks[index];
-            const addCover = Boolean(importedBook.cover && !existingBook.cover);
+            const addCover = Boolean(
+              importedBook.cover && importedBook.cover !== existingBook.cover,
+            );
             nextBooks[index] = {
               ...existingBook,
               title: importedBook.title,
@@ -2554,7 +2556,7 @@ function AdminDash({
         },
       );
       setBookImportMessage(
-        `Imported ${importedBooks.length} records into Books in Catalog: ${addedCount} added, ${updatedCount} matched and updated, ${appliedCoverCount} missing covers added. New books start with 1 copy and ₹0/day fine.`,
+        `Imported ${importedBooks.length} records into Books in Catalog: ${addedCount} added, ${updatedCount} matched and updated, ${appliedCoverCount} PDF covers added or refreshed. New books start with 1 copy and ₹0/day fine.`,
       );
     } catch (error) {
       setBookImportError(true);
