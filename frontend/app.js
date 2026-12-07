@@ -3746,7 +3746,7 @@ function ViewBody({ user, users, books, bookings, issues, fines, onClose }) {
             </div>
             <div class="analytics-axis-controls">
               <label>
-                <span>X-axis label</span>
+                <span>Select X-axis label</span>
                 <select
                   value=${activityXAxisLabel}
                   onChange=${(event) => setActivityXAxisLabel(event.target.value)}
@@ -3758,7 +3758,7 @@ function ViewBody({ user, users, books, bookings, issues, fines, onClose }) {
                 </select>
               </label>
               <label>
-                <span>Y-axis label</span>
+                <span>Select Y-axis label</span>
                 <select
                   value=${activityYAxisLabel}
                   onChange=${(event) => setActivityYAxisLabel(event.target.value)}
