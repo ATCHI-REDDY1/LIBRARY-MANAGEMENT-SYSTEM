@@ -1910,9 +1910,12 @@ tbody tr:hover {
 }
 .book-directory--admin .book-card-grid {
   margin-top: 0;
+  align-items: stretch;
 }
 .admin-book-card {
   position: relative;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   padding: 10px;
   border-radius: 16px;
@@ -2037,6 +2040,7 @@ tbody tr:hover {
   background: rgba(60, 157, 224, 0.14);
   color: #b6eaff;
   border: 1px solid rgba(126, 219, 255, 0.34);
+  margin-top: auto;
 }
 .admin-book-card .btn.alt:hover {
   background: #278ac8;
