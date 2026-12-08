@@ -664,18 +664,6 @@ section {
   font-size: 10px;
   text-align: center;
 }
-.book-result {
-  justify-content: flex-start;
-}
-.book-result-info {
-  display: grid;
-  flex: 1;
-  gap: 2px;
-  min-width: 0;
-}
-.book-result > span:last-child {
-  margin-left: auto;
-}
 .book-cover-upload {
   flex: 1 1 220px;
   min-width: 180px;
@@ -1200,6 +1188,385 @@ tbody tr {
 tbody tr:hover {
   background: var(--soft);
 }
+.student-my-books-table {
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+  background: var(--card);
+}
+.student-my-books-table table {
+  min-width: 720px;
+  font-size: 13px;
+}
+.student-my-books-table th {
+  color: var(--tx);
+  background: color-mix(in srgb, var(--pri) 10%, var(--card));
+}
+.student-my-books-table td {
+  vertical-align: middle;
+}
+.student-my-books-status,
+.student-payment-status {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.student-my-books-status {
+  background: color-mix(in srgb, var(--pri) 12%, var(--card));
+  color: var(--pri);
+}
+.student-payment-status.none {
+  background: #dcfce7;
+  color: #166534;
+}
+.student-payment-status.pending {
+  background: #ffedd5;
+  color: #9a3412;
+}
+.student-payment-status.paid {
+  background: #dbeafe;
+  color: #1e40af;
+}
+.student-my-books-return {
+  display: block;
+  margin-top: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+.student-pay-fine {
+  padding: 7px 12px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.student-payment-settings {
+  display: block;
+  padding: clamp(18px, 3vw, 30px);
+  border-color: #dce5fb;
+  border-radius: 18px;
+  background: linear-gradient(145deg, #fff, #f3f6ff);
+  color: #0c205f;
+  box-shadow: 0 12px 32px rgba(38, 72, 154, 0.1);
+}
+.student-payment-settings-heading {
+  display: grid;
+  grid-template-columns: 6px minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.student-payment-settings-accent {
+  width: 6px;
+  height: 28px;
+  border-radius: 999px;
+  background: #2459e8;
+}
+.student-payment-settings-heading h3 {
+  margin: 0;
+  color: #10266e;
+  font-family: inherit;
+  font-size: clamp(20px, 2.5vw, 25px);
+  font-weight: 800;
+  line-height: 1.25;
+}
+.student-payment-settings-heading p {
+  margin: 5px 0 0;
+  color: #486194;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.student-payment-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.student-payment-settings-panel {
+  display: flex;
+  min-width: 0;
+  min-height: 205px;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px;
+  border: 1px solid #dbe5fb;
+  border-radius: 16px;
+  background: linear-gradient(145deg, #eff4ff, #e8efff);
+}
+.student-payment-settings-panel-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.student-payment-settings-panel-heading > div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.student-payment-settings-panel-heading b,
+.student-payment-settings-panel-heading label {
+  display: block;
+  margin: 0;
+  color: #101f59;
+  font-size: 16px;
+  font-weight: 800;
+}
+.student-payment-settings-panel-heading small {
+  color: #526a9d;
+  font-size: 13px;
+}
+.student-payment-settings-icon {
+  display: grid;
+  width: 46px;
+  height: 46px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #3299ff, #1261ef);
+  box-shadow: 0 6px 14px rgba(21, 100, 235, 0.24);
+  color: #fff;
+  font-size: 25px;
+}
+.student-payment-settings-icon.qr {
+  background: linear-gradient(145deg, #e4f0ff, #cce0ff);
+  color: #0756d9;
+}
+.student-payment-number-input {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border: 1px solid #c9d7f4;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.82);
+  color: #426198;
+  font-size: 20px;
+}
+.student-payment-number-input input {
+  min-width: 0;
+  padding: 5px 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #10245f;
+  font-size: 18px;
+}
+.student-payment-number-input input:focus {
+  outline: 0;
+}
+.student-payment-qr-dropzone {
+  display: grid;
+  min-height: 136px;
+  flex: 1;
+  align-content: center;
+  justify-items: center;
+  gap: 4px;
+  padding: 12px;
+  border: 2px dashed #9bb9f3;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.34);
+  color: #10245f;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+}
+.student-payment-qr-dropzone:hover,
+.student-payment-qr-dropzone:focus-visible {
+  border-color: #3c7bf1;
+  background: rgba(255, 255, 255, 0.72);
+}
+.student-payment-qr-dropzone:disabled {
+  border-color: #c9d7f4;
+  background: rgba(255, 255, 255, 0.5);
+  color: #526a9d;
+  cursor: not-allowed;
+  opacity: 0.8;
+}
+.student-payment-cloud {
+  position: relative;
+  color: #7d96c4;
+  font-size: 42px;
+  line-height: 1;
+}
+.student-payment-cloud:after {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  color: #7d96c4;
+  content: "↑";
+  font-size: 22px;
+  font-weight: 800;
+  transform: translateX(-50%);
+}
+.student-payment-qr-dropzone strong {
+  font-size: 15px;
+}
+.student-payment-qr-dropzone small {
+  color: #526a9d;
+  font-size: 13px;
+}
+.student-payment-qr-preview {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #c9d7f4;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.82);
+}
+.student-payment-qr-preview img {
+  width: min(180px, 100%);
+  height: 180px;
+  object-fit: contain;
+  border: 1px solid #c9d7f4;
+  border-radius: 10px;
+  background: #fff;
+}
+.student-payment-upload-button {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-height: 62px;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 12px 58px;
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(110deg, #188bfa, #0d43df);
+  box-shadow: 0 8px 18px rgba(20, 84, 224, 0.25);
+  color: #fff;
+  cursor: pointer;
+  font-size: 17px;
+  font-weight: 800;
+  transition: filter 0.2s, transform 0.2s;
+}
+.student-payment-upload-button:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+.student-payment-upload-arrow {
+  position: absolute;
+  right: 12px;
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.2);
+}
+.student-payment-settings > .err,
+.student-payment-settings > .ok {
+  margin-bottom: 12px;
+}
+@media (max-width: 680px) {
+  .student-payment-settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .student-payment-settings-panel {
+    min-height: 0;
+  }
+  .student-payment-upload-button {
+    min-height: 56px;
+    font-size: 15px;
+  }
+}
+.student-payment-modal {
+  width: min(520px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+.student-payment-amount {
+  margin: 0;
+  font-size: 16px;
+}
+.student-payment-qr-wrap {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  margin: 16px 0;
+}
+.student-payment-qr-wrap p {
+  margin: 0;
+}
+.student-payment-qr {
+  display: block;
+  width: min(280px, 100%);
+  aspect-ratio: 1;
+  object-fit: contain;
+  padding: 8px;
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+  background: #fff;
+}
+.student-payment-number {
+  padding: 10px 12px;
+  border: 1px solid var(--bd);
+  border-radius: 8px;
+  background: var(--soft);
+}
+.student-payment-reference {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+.student-payment-reference label {
+  margin: 0;
+  font-weight: 700;
+}
+.student-payment-reference input {
+  width: 100%;
+}
+.student-payment-reference .btn {
+  justify-self: end;
+}
+.student-feature-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.student-fine-summary {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.student-fine-summary-card {
+  display: grid;
+  min-width: 120px;
+  gap: 3px;
+  padding: 9px 12px;
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--pri) 9%, var(--card));
+}
+.student-fine-summary-card span {
+  color: var(--mut);
+  font-size: 11px;
+  font-weight: 600;
+}
+.student-fine-summary-card strong {
+  color: var(--tx);
+  font-size: 16px;
+}
+@media (max-width: 600px) {
+  .student-feature-heading {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .student-fine-summary {
+    width: 100%;
+  }
+  .student-fine-summary-card {
+    flex: 1;
+    min-width: 0;
+  }
+}
 .row {
   display: flex;
   gap: 8px;
@@ -1682,6 +2049,21 @@ tbody tr:hover {
   background:
     radial-gradient(ellipse at 50% 30%, rgba(31, 126, 207, 0.24), transparent 58%),
     rgba(2, 9, 24, 0.82);
+}
+.student-need-overlay {
+  place-items: start center;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding:
+    calc(env(safe-area-inset-top, 0px) + 12px) 16px
+    calc(env(safe-area-inset-bottom, 0px) + 12px);
+}
+.student-need-modal {
+  width: min(760px, 100%);
+  max-height: calc(100vh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px);
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .admin-book-detail-modal {
   position: relative;
