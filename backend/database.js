@@ -21,25 +21,43 @@ async function initializeDatabase(emptyState) {
   if (error) throw error;
 }
 
-async function loadState() {
+async function loadStateSnapshot() {
   const { data, error } = await supabase
     .from("app_state")
-    .select("state_json")
+    .select("state_json,updated_at")
     .eq("id", 1)
     .maybeSingle();
   if (error) throw error;
   if (!data) throw new Error("Supabase app_state row is missing.");
-  return data.state_json;
+  return { state: data.state_json, updatedAt: data.updated_at };
 }
 
-async function saveState(state) {
-  const { data, error } = await supabase
+async function loadState() {
+  return (await loadStateSnapshot()).state;
+}
+
+async function saveState(state, expectedUpdatedAt) {
+  const expectedTime = expectedUpdatedAt == null ? 0 : Date.parse(expectedUpdatedAt);
+  const updatedAt = new Date(
+    Math.max(Date.now(), Number.isFinite(expectedTime) ? expectedTime + 1 : Date.now()),
+  ).toISOString();
+  let query = supabase
     .from("app_state")
-    .update({ state_json: state, updated_at: new Date().toISOString() })
-    .eq("id", 1)
-    .select("id");
+    .update({ state_json: state, updated_at: updatedAt })
+    .eq("id", 1);
+  query =
+    expectedUpdatedAt == null
+      ? query.is("updated_at", null)
+      : query.eq("updated_at", expectedUpdatedAt);
+  const { data, error } = await query.select("updated_at");
   if (error) throw error;
-  if (!data || data.length === 0) throw new Error("Supabase app_state row is missing.");
+  if (!data || data.length === 0) {
+    const conflict = new Error("Library data changed during save.");
+    conflict.code = "STATE_WRITE_CONFLICT";
+    conflict.status = 409;
+    throw conflict;
+  }
+  return data[0].updated_at;
 }
 
-module.exports = { initializeDatabase, loadState, saveState, supabase };
+module.exports = { initializeDatabase, loadState, loadStateSnapshot, saveState, supabase };
