@@ -1260,12 +1260,12 @@ const addDays = (s, n) => {
 function NeedModal({ book, user, sent, mode, onClose, onOk }) {
   const t0 = today();
   const [st, setSt] = useState(t0),
-    [en, setEn] = useState(""), // return date: entered by the student
+    [en, setEn] = useState(book.endDate || addDays(t0, 15)),
     [acc, setAcc] = useState(false),
     [err, setErr] = useState(""),
     [n, setN] = useState("1"),
     [note, setNote] = useState("");
-  const endDate = addDays(st, 15); // end date = start date + 15 days
+  const endDate = book.endDate || addDays(st, 15);
   const late =
     en && endDate && en > endDate
       ? Math.round((new Date(en) - new Date(endDate)) / 864e5)
@@ -1315,8 +1315,8 @@ function NeedModal({ book, user, sent, mode, onClose, onOk }) {
         </div>
       </div>
     </div>`;
-  return html`<div class="ov" onClick=${onClose}>
-    <div class="modal" onClick=${(e) => e.stopPropagation()}>
+  return html`<div class="ov student-need-overlay" onClick=${onClose}>
+    <div class="modal student-need-modal" onClick=${(e) => e.stopPropagation()}>
       <div class="mh">
         <b>${mode === "issue" ? "Issue about this book" : "Need this book"}</b
         ><button class="x" onClick=${onClose}>×</button>
@@ -1379,8 +1379,13 @@ function NeedModal({ book, user, sent, mode, onClose, onOk }) {
         ><input
           type="date"
           min=${t0}
+          max=${book.endDate || undefined}
           value=${st}
-          onInput=${(e) => setSt(e.target.value)}
+          onInput=${(e) => {
+            const nextStart = e.target.value;
+            setSt(nextStart);
+            if (!book.endDate) setEn(addDays(nextStart, 15));
+          }}
         />
         <label>Return Date</label
         ><input
@@ -1441,137 +1446,6 @@ function Back({ onBack }) {
   </button>`;
 }
 
-// ---------------------------------------------------------------------------
-// Student bookshelf + book recommendations
-// The shelf is saved per student in storage["lms_shelf_<roll>"].
-// ---------------------------------------------------------------------------
-const SHELF = [
-  ["wishlist", "Want to read"],
-  ["reading", "Reading now"],
-  ["finished", "Finished"],
-];
-
-function recommend(user, books, shelf, bookings, issues) {
-  const byId = new Map(books.map((b) => [String(b.id), b]));
-  const seen = new Set();
-  const catW = {},
-    authW = {};
-  const learn = (book, w) => {
-    if (!book) return;
-    if (book.cat) catW[book.cat] = (catW[book.cat] || 0) + w;
-    if (book.author) authW[book.author] = (authW[book.author] || 0) + w;
-  };
-  for (const s of shelf) {
-    seen.add(String(s.bookId));
-    const w = s.status === "finished" ? (s.rating ? s.rating - 2 : 2) : s.status === "reading" ? 2 : 1;
-    learn(byId.get(String(s.bookId)), w);
-  }
-  const touched = [
-    ...books.filter((b) => b.by === user.roll),
-    ...bookings.filter((x) => x.roll === user.roll).map((x) => byId.get(String(x.bookId))),
-    ...issues.filter((x) => x.roll === user.roll).map((x) => byId.get(String(x.bookId))),
-  ];
-  for (const b of touched) {
-    if (!b) continue;
-    seen.add(String(b.id));
-    learn(b, 2);
-  }
-  const rows = books
-    .filter((b) => !seen.has(String(b.id)) && cp(b) > 0)
-    .map((b) => {
-      const c = catW[b.cat] || 0,
-        a = authW[b.author] || 0;
-      return {
-        book: b,
-        match: c * 2 + a * 3,
-        hot: b.total != null ? b.total - cp(b) : 0,
-        reason: a > 0 ? "More by " + b.author : c > 0 ? "You like " + b.cat : "Popular right now",
-      };
-    })
-    .filter((r) => r.match >= 0);
-  const personal = rows.filter((r) => r.match > 0).sort((x, y) => y.match - x.match);
-  const popular = rows.filter((r) => r.match === 0).sort((x, y) => y.hot - x.hot);
-  return [...personal, ...popular].slice(0, 6);
-}
-
-function MyShelf({ user, books, bookings, issues, storage, setStorage }) {
-  const key = "lms_shelf_" + user.roll;
-  const raw = Array.isArray(storage[key]) ? storage[key] : [];
-  const byId = new Map(books.map((b) => [String(b.id), b]));
-  const shelf = raw.filter((s) => byId.has(String(s.bookId)));
-  const same = (s, id) => String(s.bookId) === String(id);
-  const save = (next) => setStorage({ ...storage, [key]: next });
-  const addTo = (book, status) => {
-    if (shelf.some((s) => same(s, book.id))) return;
-    save([...shelf, { bookId: book.id, status, rating: 0, addedAt: today() }]);
-  };
-  const patch = (id, change) => save(shelf.map((s) => (same(s, id) ? { ...s, ...change } : s)));
-  const remove = (id) => save(shelf.filter((s) => !same(s, id)));
-  const recs = recommend(user, books, shelf, bookings, issues);
-
-  return html`<div style=${{ marginTop: 22 }}>
-    <b>My bookshelf</b>
-    ${shelf.length === 0 &&
-    html`<p class="mut">Your shelf is empty. Add a book from "Recommended for you" below.</p>`}
-    ${SHELF.map(([status, label]) => {
-      const list = shelf.filter((s) => s.status === status);
-      return (
-        list.length > 0 &&
-        html`<div style=${{ margin: "12px 0" }} key=${status}>
-          <small class="mut">${label} (${list.length})</small>
-          ${list.map((s) => {
-            const b = byId.get(String(s.bookId));
-            return html`<div class="li book-result" key=${s.bookId}>
-              <${BookCover} src=${b.cover} title=${b.title} />
-              <span class="book-result-info">${b.title} <small class="mut">— ${b.author}</small></span>
-              <span style=${{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                ${status === "finished" &&
-                html`<span class="stars">
-                  ${[1, 2, 3, 4, 5].map(
-                    (n) =>
-                      html`<button
-                        key=${n}
-                        class=${s.rating >= n ? "on" : ""}
-                        onClick=${() => patch(s.bookId, { rating: n })}
-                      >
-                        ★
-                      </button>`,
-                  )}
-                </span>`}
-                <select value=${s.status} onChange=${(e) => patch(s.bookId, { status: e.target.value })}>
-                  ${SHELF.map(([v, l]) => html`<option key=${v} value=${v}>${l}</option>`)}
-                </select>
-                <button class="btn alt" onClick=${() => remove(s.bookId)}>Remove</button>
-              </span>
-            </div>`;
-          })}
-        </div>`
-      );
-    })}
-
-    <b style=${{ display: "block", marginTop: 18 }}>Recommended for you</b>
-    ${recs.length === 0
-      ? html`<p class="mut">No recommendations yet. They appear as books are added to the catalog.</p>`
-      : html`<div class="student-card-grid book-card-grid shelf-recommendations">
-          ${recs.map(
-            (r) =>
-              html`<article class="student-card book-card student-book-card" key=${r.book.id}>
-                <${BookCover} src=${r.book.cover} title=${r.book.title} />
-                <div class="student-card-details">
-                  <p class="book-card-title"><span>Title:</span> <strong>${r.book.title}</strong></p>
-                  <p><span>Author:</span> <strong>${r.book.author}</strong></p>
-                  <p><span>Category:</span> <strong>${r.book.cat || "-"}</strong></p>
-                  <p><span>Fine per day:</span> <strong>₹${r.book.fine || 0}</strong></p>
-                  <p><span>Availability:</span> <strong>${cp(r.book)} ${cp(r.book) === 1 ? "copy" : "copies"} available</strong></p>
-                  <p><span>Recommended because:</span> <strong>${r.reason}</strong></p>
-                </div>
-                <button class="btn" onClick=${() => addTo(r.book, "wishlist")}>+ Want to read</button>
-              </article>`,
-          )}
-        </div>`}
-  </div>`;
-}
-
 function Feature({
   i,
   user,
@@ -1585,6 +1459,7 @@ function Feature({
   setIssues,
   storage,
   setStorage,
+  onRefreshState,
   log,
   onBack,
 }) {
@@ -1596,6 +1471,8 @@ function Feature({
     [done, setDone] = useState(""),
     [sent, setSent] = useState(false),
     [mode, setMode] = useState("need"),
+    [paymentInfoOpen, setPaymentInfoOpen] = useState(false),
+    [paymentFineIds, setPaymentFineIds] = useState([]),
     [pdfDownloads, setPdfDownloads] = useState({}),
     [digitalSearch, setDigitalSearch] = useState(""),
     [digitalFilter, setDigitalFilter] = useState(""),
@@ -1607,7 +1484,57 @@ function Feature({
     ),
     [aobLoading, setAobLoading] = useState(false),
     [aobError, setAobError] = useState("");
+  const [paymentRequest, setPaymentRequest] = useState(null);
+  const [paymentActionLoading, setPaymentActionLoading] = useState(false);
+  const [paymentError, setPaymentError] = useState("");
+  const [transactionReference, setTransactionReference] = useState("");
+  useEffect(() => {
+    if (
+      !paymentInfoOpen ||
+      !paymentRequest ||
+      paymentRequest.status !== "awaiting_verification"
+    )
+      return;
+    let active = true;
+    const refreshPaymentStatus = async () => {
+      try {
+        const state = await onRefreshState();
+        if (!active) return;
+        const latestRequest = (state.paymentRequests || []).find(
+          (item) => item.id === paymentRequest.id,
+        );
+        if (latestRequest) setPaymentRequest(latestRequest);
+        setPaymentError("");
+      } catch (error) {
+        if (active) setPaymentError("Could not refresh payment status: " + error.message);
+      }
+    };
+    const interval = window.setInterval(refreshPaymentStatus, 8000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [paymentInfoOpen, paymentRequest && paymentRequest.id, paymentRequest && paymentRequest.status]);
   const mine = books.filter((b) => b.by === user.roll);
+  const myFineRecords = fines.filter((fine) => fine.roll === user.roll);
+  const paymentSettings =
+    storage.paymentSettings && typeof storage.paymentSettings === "object"
+      ? storage.paymentSettings
+      : {};
+  const pendingPaymentFines = fines.filter(
+    (fine) => paymentFineIds.includes(String(fine.id)) && !fine.paid,
+  );
+  const paymentAmount =
+    paymentRequest && Number(paymentRequest.amount) >= 0
+      ? paymentRequest.amount
+      : pendingPaymentFines.reduce((sum, fine) => sum + Number(fine.amount || 0), 0);
+  const totalFineAmount = myFineRecords.reduce(
+    (sum, fine) => sum + Number(fine.amount || 0),
+    0,
+  );
+  const paidFineAmount = myFineRecords
+    .filter((fine) => fine.paid)
+    .reduce((sum, fine) => sum + Number(fine.amount || 0), 0);
   const aobQuery = aobSearch.trim().toLowerCase();
   const visibleAobEntries = aobEntries.filter((entry) =>
     [entry.bookName, entry.rackName, entry.currentAddress].some((value) =>
@@ -1630,6 +1557,25 @@ function Feature({
       setAobError("Could not load AOB information: " + error.message);
     } finally {
       setAobLoading(false);
+    }
+  };
+  const submitPaymentReference = async () => {
+    if (!paymentRequest || paymentActionLoading) return;
+    setPaymentError("");
+    setPaymentActionLoading(true);
+    try {
+      const result = await request(
+        "/payment-requests/" + encodeURIComponent(paymentRequest.id) + "/submit",
+        {
+          method: "POST",
+          body: JSON.stringify({ transactionReference }),
+        },
+      );
+      setPaymentRequest(result.paymentRequest);
+    } catch (error) {
+      setPaymentError(error.message);
+    } finally {
+      setPaymentActionLoading(false);
     }
   };
   const downloadPdf = async (book) => {
@@ -1819,59 +1765,145 @@ function Feature({
     </div>`;
   } else if (i === 1) {
     const myB = bookings.filter((x) => x.roll === user.roll),
-      myI = issues.filter((x) => x.roll === user.roll);
-    const dueTag = (d) => {
-      const n = Math.round((new Date(d) - new Date(today())) / 864e5);
-      return n < 0
-        ? "Overdue by " + -n + (n === -1 ? " day" : " days")
-        : n === 0
-          ? "Due today"
-          : n + (n === 1 ? " day left" : " days left");
+      myI = issues.filter((x) => x.roll === user.roll),
+      myFines = myFineRecords;
+    const bookRows = [
+      ...myB.map((x) => ({ ...x, rowType: "booking", rowKey: "booking-" + x.id })),
+      ...myI.map((x) => ({ ...x, rowType: "issue", rowKey: "issue-" + x.id })),
+      ...mine.map((b) => {
+        const requestRow = [...myB, ...myI].find(
+          (x) => String(x.bookId) === String(b.id),
+        );
+        return {
+          ...requestRow,
+          bookId: b.id,
+          title: b.title,
+          start: requestRow ? requestRow.start : "",
+          due: requestRow ? requestRow.due : "",
+          rowType: "borrowed",
+          rowKey: "borrowed-" + b.id,
+          returnedBookId: b.id,
+        };
+      }),
+    ];
+    const finesFor = (row) =>
+      myFines.filter(
+        (fine) =>
+          (fine.bookId != null && String(fine.bookId) === String(row.bookId)) ||
+          ((fine.bookTitle || fine.title) &&
+            String(fine.bookTitle || fine.title).toLowerCase() ===
+              String(row.title || "").toLowerCase()),
+      );
+    const linkedFines = new Set(bookRows.flatMap((row) => finesFor(row)));
+    const openPaymentDetails = async (fineItems) => {
+      const unpaidFines = fineItems.filter((fine) => !fine.paid);
+      if (!unpaidFines.length) return;
+      setPaymentFineIds(unpaidFines.map((fine) => String(fine.id)));
+      setPaymentRequest(null);
+      setPaymentError("");
+      setTransactionReference("");
+      setPaymentInfoOpen(true);
+      setPaymentActionLoading(true);
+      try {
+        const result = await request("/payment-requests", {
+          method: "POST",
+          body: JSON.stringify({ fineIds: unpaidFines.map((fine) => String(fine.id)) }),
+        });
+        setPaymentRequest(result.paymentRequest);
+      } catch (error) {
+        setPaymentError(error.message);
+      } finally {
+        setPaymentActionLoading(false);
+      }
     };
-    const row = (x, status) => {
-      const book = books.find((item) => String(item.id) === String(x.bookId));
-      return html`<article class="student-card book-card student-book-card" key=${status + x.id}>
-          <${BookCover} src=${book && book.cover} title=${x.title} />
-          <div class="student-card-details">
-            <p class="book-card-title"><span>Title:</span> <strong>${x.title}</strong></p>
-            <p><span>Author:</span> <strong>${book ? book.author : "-"}</strong></p>
-            <p><span>Copies:</span> <strong>${x.copies || 1}</strong></p>
-            <p><span>Start date:</span> <strong>${fd(x.start)}</strong></p>
-            <p><span>Return date:</span> <strong>${fd(x.due)}</strong></p>
-            <p><span>Status:</span> <strong>${status || dueTag(x.due)}</strong></p>
-            ${x.fineAccepted && html`<p><span>Fine:</span> <strong>Accepted</strong></p>`}
-          </div>
-      </article>`;
-    };
-    const sec = (title, list) =>
-      list.length > 0 &&
-      html`<div style=${{ marginBottom: 16 }}>
-          <b style=${{ fontSize: 13 }}>${title}</b>
-          <div class="student-card-grid book-card-grid">${list}</div>
-      </div>`;
     body =
-      myB.length || myI.length || mine.length
-        ? html`<div>
-            ${sec(
-              "Booked books",
-              myB.map((x) => row(x, "")),
-            )}
-            ${sec(
-              "Issue requests",
-              myI.map((x) => row(x, x.accepted ? "Approved" : "Waiting for approval")),
-            )}
-            ${sec(
-              "Borrowed books",
-              mine.map(
-                (b) =>
-                  html`<div class="li" key=${b.id}>
-                    <span>${b.title}</span
-                    ><button class="btn alt" onClick=${() => ret(b.id)}>
-                      Return
-                    </button>
-                  </div>`,
-              ),
-            )}
+      bookRows.length || myFines.length
+        ? html`<div class="tw student-my-books-table">
+            <table>
+              <thead>
+                <tr>
+                  <th>Book Title</th>
+                  <th>Start Date</th>
+                  <th>Return Date</th>
+                  <th>Status</th>
+                  <th>Fine</th>
+                  <th>Payment Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${bookRows.map((row) => {
+                  const rowFines = finesFor(row);
+                  const amount = rowFines.reduce(
+                    (sum, fine) => sum + Number(fine.amount || 0),
+                    0,
+                  );
+                  const paymentStatus = rowFines.length
+                    ? rowFines.every((fine) => fine.paid)
+                      ? "Paid"
+                      : "Fine Pending"
+                    : "No Fine";
+                  const status =
+                    row.rowType === "borrowed"
+                      ? "Borrowed"
+                      : row.rowType === "issue"
+                        ? row.accepted
+                          ? "Approved"
+                          : "Waiting for approval"
+                        : row.due && row.due < today()
+                          ? "Overdue"
+                          : "Booked";
+                  return html`<tr key=${row.rowKey}>
+                    <td>${row.title || "-"}</td>
+                    <td>${row.start ? fd(row.start) : "-"}</td>
+                    <td>${row.due ? fd(row.due) : "-"}</td>
+                    <td>
+                      <span class="student-my-books-status">${status}</span>
+                      ${row.returnedBookId != null &&
+                      html`<button
+                        class="btn alt student-my-books-return"
+                        onClick=${() => ret(row.returnedBookId)}
+                      >Return</button>`}
+                    </td>
+                    <td>${rowFines.length ? "₹" + amount : "₹0"}</td>
+                    <td>
+                      <span class=${"student-payment-status " + (rowFines.length ? (paymentStatus === "Paid" ? "paid" : "pending") : "none")}>
+                        ${paymentStatus}
+                      </span>
+                    </td>
+                    <td>
+                      <button
+                        class="btn student-pay-fine"
+                        disabled=${paymentStatus !== "Fine Pending"}
+                        onClick=${() => openPaymentDetails(rowFines)}
+                      >${rowFines.length && rowFines.every((fine) => fine.paid) ? "Paid" : "Pay Fine"}</button>
+                    </td>
+                  </tr>`;
+                })}
+                ${myFines.filter((fine) => !linkedFines.has(fine)).map(
+                  (fine) =>
+                    html`<tr key=${"fine-" + fine.id}>
+                      <td title=${fine.reason || "Fine not linked to a book"}>-</td>
+                      <td>-</td>
+                      <td>-</td>
+                      <td><span class="student-my-books-status">Fine recorded</span></td>
+                      <td>₹${fine.amount || 0}</td>
+                      <td>
+                        <span class=${"student-payment-status " + (fine.paid ? "paid" : "pending")}>
+                          ${fine.paid ? "Paid" : "Fine Pending"}
+                        </span>
+                      </td>
+                      <td>
+                        <button
+                          class="btn student-pay-fine"
+                          disabled=${fine.paid}
+                          onClick=${() => openPaymentDetails([fine])}
+                        >${fine.paid ? "Paid" : "Pay Fine"}</button>
+                      </td>
+                    </tr>`,
+                )}
+              </tbody>
+            </table>
           </div>`
         : html`<p class="mut">
             You have not booked or borrowed any books yet. Search for a book and
@@ -2009,11 +2041,22 @@ function Feature({
   return html`<div class="wrap">
     <${Back} onBack=${onBack} />
     <div class="card">
-      <div style=${{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+      <div class="student-feature-heading">
         <div style=${{ display: "flex", alignItems: "center", gap: 10 }}>
           <div class="ic">${f[0]}</div>
           <h2 style=${{ margin: "10px 0 4px" }}>${f[1]}</h2>
         </div>
+        ${i === 1 &&
+        html`<div class="student-fine-summary">
+          <div class="student-fine-summary-card">
+            <span>Total Fine</span>
+            <strong>₹${totalFineAmount.toLocaleString("en-IN")}</strong>
+          </div>
+          <div class="student-fine-summary-card">
+            <span>Paid Amount</span>
+            <strong>₹${paidFineAmount.toLocaleString("en-IN")}</strong>
+          </div>
+        </div>`}
         ${i === 0 &&
         html`<button class="btn" type="button" onClick=${openAob} disabled=${aobLoading}>
           ${aobLoading ? "Loading…" : "📚 AOB"}
@@ -2025,15 +2068,6 @@ function Feature({
       ${i === 0 &&
       done &&
       html`<div class="ok" style=${{ marginBottom: 10 }}>${done}</div>`}${body}
-      ${i === 1 &&
-      html`<${MyShelf}
-        user=${user}
-        books=${books}
-        bookings=${bookings}
-        issues=${issues}
-        storage=${storage}
-        setStorage=${setStorage}
-      />`}
     </div>
     ${selectedCatalogBook &&
     ReactDOM.createPortal(
@@ -2082,6 +2116,65 @@ function Feature({
       </div>`,
       document.body,
     )}
+    ${paymentInfoOpen &&
+    html`<${Panel}
+      title="Pay Fine"
+      className="student-payment-modal"
+      overlayClassName="student-payment-overlay"
+      onClose=${() => setPaymentInfoOpen(false)}
+    >
+      <p class="student-payment-amount">Amount to pay: <strong>₹${paymentAmount}</strong></p>
+      ${paymentActionLoading && !paymentRequest &&
+      html`<p class="mut" role="status">Creating your secure payment request…</p>`}
+      ${paymentRequest &&
+      html`<p class="mut">Payment request: <strong>${paymentRequest.id}</strong></p>`}
+      ${paymentSettings.qrCode &&
+      html`<div class="student-payment-qr-wrap">
+        <p>Scan this QR code to pay:</p>
+        <img class="student-payment-qr" src=${paymentSettings.qrCode} alt="Administrator payment QR code" />
+      </div>`}
+      ${paymentSettings.mobileNumber &&
+      html`<p class="student-payment-number">
+        Mobile payment number: <strong>${paymentSettings.mobileNumber}</strong>
+      </p>`}
+      ${!paymentSettings.qrCode && !paymentSettings.mobileNumber
+        ? html`<p class="err" role="alert">The administrator has not added payment details yet. Please contact the library administrator.</p>`
+        : html`<p class="mut">Pay using the details above, then submit the transaction reference. Your fine remains pending until the administrator verifies the payment.</p>`}
+      ${paymentRequest && paymentRequest.status === "awaiting_payment" &&
+      html`<div class="student-payment-reference">
+        <label for="student-payment-reference">Transaction Reference</label>
+        <input
+          id="student-payment-reference"
+          type="text"
+          maxLength="100"
+          autoComplete="off"
+          placeholder="Enter the reference shown by your payment app"
+          value=${transactionReference}
+          disabled=${paymentActionLoading}
+          onInput=${(e) => setTransactionReference(e.target.value)}
+        />
+        <button
+          class="btn"
+          type="button"
+          disabled=${paymentActionLoading || !transactionReference.trim()}
+          onClick=${submitPaymentReference}
+        >${paymentActionLoading ? "Submitting…" : "Submit for Verification"}</button>
+      </div>`}
+      ${paymentRequest && paymentRequest.status === "awaiting_verification" &&
+      html`<p class="ok" role="status">
+        Transaction reference submitted. Your fine will be marked paid only after administrator verification.
+      </p>`}
+      ${paymentRequest && paymentRequest.status === "confirmed" &&
+      html`<p class="ok" role="status">Payment verified. This fine is paid.</p>`}
+      ${paymentRequest && paymentRequest.status === "rejected" &&
+      html`<p class="err" role="alert">
+        Payment was not verified. ${paymentRequest.reviewNote || "Please contact the library administrator."}
+      </p>`}
+      ${paymentError && html`<p class="err" role="alert">${paymentError}</p>`}
+      <div class="foot">
+        <button class="btn alt" onClick=${() => setPaymentInfoOpen(false)}>Close</button>
+      </div>
+    </${Panel}>`}
     ${showAob &&
     ReactDOM.createPortal(
       html`<${Panel}
@@ -2166,6 +2259,9 @@ function AdminDash({
   setIssues,
   log,
   history,
+  paymentRequests,
+  setPaymentRequests,
+  setHistory,
   onBack,
   storage,
   setStorage,
@@ -2195,6 +2291,17 @@ function AdminDash({
     [studentFilter, setStudentFilter] = useState(""),
     [bookingSearch, setBookingSearch] = useState(""),
     [bookingFilter, setBookingFilter] = useState("");
+  const savedPaymentSettings =
+    storage.paymentSettings && typeof storage.paymentSettings === "object"
+      ? storage.paymentSettings
+      : {};
+  const [paymentQrCode, setPaymentQrCode] = useState(savedPaymentSettings.qrCode || "");
+  const [paymentMobileNumber, setPaymentMobileNumber] = useState(savedPaymentSettings.mobileNumber || "");
+  const [paymentSettingsMessage, setPaymentSettingsMessage] = useState("");
+  const [paymentSettingsError, setPaymentSettingsError] = useState(false);
+  const [paymentReviewMessage, setPaymentReviewMessage] = useState("");
+  const [paymentReviewError, setPaymentReviewError] = useState(false);
+  const [reviewingPaymentRequest, setReviewingPaymentRequest] = useState("");
   const [catalogSearch, setCatalogSearch] = useState("");
   const [addingBook, setAddingBook] = useState(false);
   const [bookAdded, setBookAdded] = useState(false);
@@ -2203,6 +2310,7 @@ function AdminDash({
   const [bookImportError, setBookImportError] = useState(false);
   const bookAddedTimer = useRef(null);
   const bookImportInput = useRef(null);
+  const paymentQrInput = useRef(null);
   const [savingBook, setSavingBook] = useState(false);
   const [selectedBookId, setSelectedBookId] = useState(null);
   const [bookCoverUploads, setBookCoverUploads] = useState({});
@@ -2401,6 +2509,7 @@ function AdminDash({
     return: "Return Book",
     fines: "Manage Fines & Payments",
     history: "History",
+    settings: "Payment Settings",
   };
   const selectCover = (e) => {
     const input = e.currentTarget;
@@ -2421,6 +2530,68 @@ function AdminDash({
         setCoverMessage(error.message);
       },
     );
+  };
+  const loadPaymentQrFile = (file) => {
+    if (!file || paymentQrCode) return;
+    setPaymentSettingsMessage("");
+    setPaymentSettingsError(false);
+    if (!file.type.startsWith("image/")) {
+      setPaymentSettingsError(true);
+      setPaymentSettingsMessage("Choose an image file for the payment QR code.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setPaymentSettingsError(true);
+      setPaymentSettingsMessage("Payment QR image must be smaller than 2 MB.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => {
+      setPaymentSettingsError(true);
+      setPaymentSettingsMessage("Could not read the selected QR image.");
+    };
+    reader.onload = () => {
+      if (typeof reader.result !== "string") {
+        setPaymentSettingsError(true);
+        setPaymentSettingsMessage("Could not read the selected QR image.");
+        return;
+      }
+      setPaymentQrCode(reader.result);
+      setPaymentSettingsMessage("QR image ready to upload.");
+    };
+    reader.readAsDataURL(file);
+  };
+  const selectPaymentQr = (e) => {
+    const input = e.currentTarget;
+    const file = input.files && input.files[0];
+    input.value = "";
+    loadPaymentQrFile(file);
+  };
+  const savePaymentSettings = () => {
+    const mobileNumber = paymentMobileNumber.trim();
+    if (
+      mobileNumber &&
+      !/^\+?[0-9\s()-]{7,20}$/.test(mobileNumber)
+    ) {
+      setPaymentSettingsError(true);
+      setPaymentSettingsMessage("Enter a valid payment mobile number.");
+      return;
+    }
+    if (!paymentQrCode && !mobileNumber) {
+      setPaymentSettingsError(true);
+      setPaymentSettingsMessage("Upload a QR code or enter a mobile number.");
+      return;
+    }
+    setStorage((current) => ({
+      ...current,
+      paymentSettings: { qrCode: paymentQrCode, mobileNumber },
+    }));
+    setPaymentSettingsError(false);
+    setPaymentSettingsMessage("Payment details uploaded successfully.");
+    log("admin", user.name, "Updated student payment details", {
+      qrCodeConfigured: Boolean(paymentQrCode),
+      mobileNumberConfigured: Boolean(mobileNumber),
+    });
   };
   const uploadBookCover = (book, e) => {
     const input = e.currentTarget;
@@ -2604,6 +2775,8 @@ function AdminDash({
       );
     if (!(Number(nc) >= 1) || Number(fn) < 0)
       return setMsg("Copies must be at least 1 and fine cannot be negative.");
+    if (!ed) return setMsg("Please select an end date.");
+    if (ed < today()) return setMsg("End date cannot be in the past.");
     window.clearTimeout(bookAddedTimer.current);
     setBookAdded(false);
     setAddingBook(true);
@@ -2744,6 +2917,34 @@ function AdminDash({
   };
   const total = fines.reduce((s, f) => s + f.amount, 0),
     paid = fines.filter((f) => f.paid).reduce((s, f) => s + f.amount, 0);
+  const reviewPaymentRequest = async (paymentRequest, decision) => {
+    setPaymentReviewMessage("");
+    setPaymentReviewError(false);
+    setReviewingPaymentRequest(paymentRequest.id);
+    try {
+      const result = await request(
+        "/payment-requests/" + encodeURIComponent(paymentRequest.id) + "/decision",
+        {
+          method: "POST",
+          body: JSON.stringify({ decision }),
+        },
+      );
+      setPaymentRequests(result.paymentRequests || []);
+      if (Array.isArray(result.fines)) setFines(result.fines);
+      if (Array.isArray(result.history)) setHistory(result.history);
+      if (result.version != null) onStateVersion(result.version);
+      setPaymentReviewMessage(
+        decision === "confirm"
+          ? "Payment verified and fine marked paid."
+          : "Payment request rejected.",
+      );
+    } catch (error) {
+      setPaymentReviewError(true);
+      setPaymentReviewMessage(error.message);
+    } finally {
+      setReviewingPaymentRequest("");
+    }
+  };
   const stat = (l, v) =>
     html`<div class="card" key=${l}>
       <p>${l}</p>
@@ -3031,6 +3232,16 @@ function AdminDash({
               onInput=${(e) => setFn(e.target.value)}
             />
           </div>
+          <div style=${{ flex: 1, minWidth: 150 }}>
+            <label>End Date</label
+            ><input
+              type="date"
+              min=${today()}
+              disabled=${addingBook || importingBooks}
+              value=${ed}
+              onInput=${(e) => setEd(e.target.value)}
+            />
+          </div>
           <div class="book-cover-upload">
             <label>Upload Book Cover Page</label>
             <input type="file" accept="image/*" disabled=${addingBook || importingBooks} onChange=${selectCover} />
@@ -3280,7 +3491,14 @@ function AdminDash({
   } else if (page === "history") {
     const when = (h) => new Date(h.at).toLocaleString();
     const studentRows = history.filter((h) => h.by === "student"),
-      adminRows = history.filter((h) => h.by === "admin");
+      adminRows = history.filter((h) => h.by === "admin"),
+      paymentRows = history.filter((h) => {
+        const data = h.data || {};
+        return (
+          data.action === "fine-payment" ||
+          /paid a fine of|marked the fine of .* as paid/i.test(String(h.text || ""))
+        );
+      });
     const studentTable = html`<div class="card tw">
       <b>Student Activity</b>${studentRows.length
         ? html`<table>
@@ -3376,6 +3594,46 @@ function AdminDash({
             No administrator activity recorded yet.
           </p>`}
     </div>`;
+    const paymentTable = html`<div class="card tw">
+      <b>Payment History</b>${paymentRows.length
+          ? html`<table>
+              <thead>
+                <tr>
+                  <th>Date and Time</th>
+                  <th>Paid By</th>
+                  <th>Student</th>
+                  <th>Roll No</th>
+                  <th>Reason</th>
+                  <th>Amount</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${paymentRows.map((h) => {
+                  const data = h.data || {};
+                  const text = String(h.text || "");
+                  const amountMatch = text.match(/₹\s*([\d,]+(?:\.\d+)?)/);
+                  const rollMatch = text.match(/\(([^()]*)\)\s*$/);
+                  const roll = data.roll || (rollMatch && rollMatch[1]) || "";
+                  const student = userOf(roll);
+                  const amount =
+                    data.amount != null ? data.amount : amountMatch ? amountMatch[1] : null;
+                  return html`<tr key=${h.id}>
+                    <td style=${{ whiteSpace: "nowrap" }}>${when(h)}</td>
+                    <td>${h.actor || "-"}</td>
+                    <td>${student ? student.name : h.by === "student" ? h.actor : "-"}</td>
+                    <td>${roll || "-"}</td>
+                    <td>${data.reason || "-"}</td>
+                    <td>${amount == null ? "-" : "₹" + amount}</td>
+                    <td>Paid</td>
+                  </tr>`;
+                })}
+              </tbody>
+            </table>`
+          : html`<p class="mut" style=${{ marginTop: 10 }}>
+              No payments recorded yet.
+            </p>`}
+    </div>`;
     body = html`<div>
       <div class="row" style=${{ marginBottom: 16 }}>
         <button
@@ -3390,15 +3648,169 @@ function AdminDash({
         >
           Administrator Activity
         </button>
+        <button
+          class=${htab === "payment" ? "btn" : "btn alt"}
+          onClick=${() => setHtab(htab === "payment" ? "" : "payment")}
+        >
+          Payment History
+        </button>
       </div>
       ${htab === "" &&
       html`<p class="mut">
-        Click Student Activity or Administrator Activity to view the table.
+        Click Student Activity, Administrator Activity, or Payment History to view a table.
       </p>`}
-      ${htab === "student" && studentTable}${htab === "admin" && adminTable}
+      ${htab === "student" && studentTable}${htab === "admin" && adminTable}${htab === "payment" && paymentTable}
+    </div>`;
+  } else if (page === "settings") {
+    body = html`<div class="card student-payment-settings">
+      <div class="student-payment-settings-heading">
+        <span class="student-payment-settings-accent" aria-hidden="true"></span>
+        <div>
+          <h3>Student Fine Payment Details</h3>
+        </div>
+      </div>
+      <div class="student-payment-settings-grid">
+        <section class="student-payment-settings-panel">
+          <div class="student-payment-settings-panel-heading">
+            <span class="student-payment-settings-icon" aria-hidden="true">☎</span>
+            <div>
+              <label for="student-payment-mobile">Mobile Number for Payment</label>
+              <small>Enter your UPI registered mobile number</small>
+            </div>
+          </div>
+          <div class="student-payment-number-input">
+            <span aria-hidden="true">☎</span>
+            <input
+              id="student-payment-mobile"
+              type="tel"
+              placeholder="e.g. +91 9876543210"
+              value=${paymentMobileNumber}
+              onInput=${(e) => setPaymentMobileNumber(e.target.value)}
+            />
+          </div>
+        </section>
+        <section class="student-payment-settings-panel">
+          <div class="student-payment-settings-panel-heading">
+            <span class="student-payment-settings-icon qr" aria-hidden="true">▦</span>
+            <div>
+              <b>Payment QR Code</b>
+              <small>Upload a QR code image</small>
+            </div>
+          </div>
+          <input
+            ref=${paymentQrInput}
+            type="file"
+            accept="image/*"
+            hidden
+            disabled=${Boolean(paymentQrCode)}
+            onChange=${selectPaymentQr}
+          />
+          <button
+            class="student-payment-qr-dropzone"
+            type="button"
+            disabled=${Boolean(paymentQrCode)}
+            onClick=${() => paymentQrInput.current && paymentQrInput.current.click()}
+            onDragOver=${(e) => e.preventDefault()}
+            onDrop=${(e) => {
+              e.preventDefault();
+              loadPaymentQrFile(e.dataTransfer.files && e.dataTransfer.files[0]);
+            }}
+          >
+            <span class="student-payment-cloud" aria-hidden="true">☁</span>
+            <strong>${paymentQrCode ? "QR Image Selected" : "Choose QR Image"}</strong>
+            <small>${paymentQrCode ? "Remove the current QR to choose another image." : "or drag and drop here"}</small>
+          </button>
+          ${paymentQrCode &&
+          html`<div class="student-payment-qr-preview">
+            <img src=${paymentQrCode} alt="Payment QR code preview" />
+            <button
+              class="btn red"
+              type="button"
+              onClick=${() => setPaymentQrCode("")}
+            >Remove QR</button>
+          </div>`}
+        </section>
+      </div>
+      ${paymentSettingsMessage &&
+      html`<p class=${paymentSettingsError ? "err" : "ok"} role=${paymentSettingsError ? "alert" : "status"}>
+        ${paymentSettingsMessage}
+      </p>`}
+      <button class="student-payment-upload-button" type="button" onClick=${savePaymentSettings}>
+        <span aria-hidden="true">⇧</span>
+        Upload Payment Details
+        <span class="student-payment-upload-arrow" aria-hidden="true">→</span>
+      </button>
     </div>`;
   } else {
+    const visiblePaymentRequests = (paymentRequests || [])
+      .slice()
+      .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
     body = html`<div>
+      <div class="card tw" style=${{ marginBottom: 16 }}>
+        <b>Student Payment Requests</b>
+        <p class="mut" style=${{ margin: "8px 0 12px" }}>
+          Verify each transaction in your payment provider before confirming it. A reference alone is not proof of payment.
+        </p>
+        ${paymentReviewMessage &&
+        html`<p class=${paymentReviewError ? "err" : "ok"} role=${paymentReviewError ? "alert" : "status"}>
+          ${paymentReviewMessage}
+        </p>`}
+        ${visiblePaymentRequests.length
+          ? html`<table>
+              <thead>
+                <tr>
+                  <th>Student</th>
+                  <th>Roll No</th>
+                  <th>Amount</th>
+                  <th>Transaction Reference</th>
+                  <th>Status</th>
+                  <th>Submitted</th>
+                  <th>Review</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${visiblePaymentRequests.map((paymentRequest) => {
+                  const statusLabel = {
+                    awaiting_payment: "Awaiting student payment",
+                    awaiting_verification: "Awaiting verification",
+                    confirmed: "Confirmed",
+                    rejected: "Rejected",
+                  }[paymentRequest.status] || paymentRequest.status;
+                  return html`<tr key=${paymentRequest.id}>
+                    <td>${nameOf(paymentRequest.roll)}</td>
+                    <td>${paymentRequest.roll}</td>
+                    <td>₹${paymentRequest.amount}</td>
+                    <td>${paymentRequest.transactionReference || "-"}</td>
+                    <td>
+                      ${statusLabel}
+                      ${paymentRequest.reviewNote &&
+                      html`<small class="mut" style=${{ display: "block", marginTop: 4 }}>
+                        ${paymentRequest.reviewNote}
+                      </small>`}
+                    </td>
+                    <td>${paymentRequest.submittedAt ? new Date(paymentRequest.submittedAt).toLocaleString() : "-"}</td>
+                    <td style=${{ whiteSpace: "nowrap" }}>
+                      ${paymentRequest.status === "awaiting_verification" &&
+                      html`<button
+                        class="btn"
+                        disabled=${reviewingPaymentRequest === paymentRequest.id}
+                        onClick=${() => reviewPaymentRequest(paymentRequest, "confirm")}
+                      >${reviewingPaymentRequest === paymentRequest.id ? "Saving…" : "Confirm Paid"}</button>
+                      <button
+                        class="btn alt"
+                        style=${{ marginLeft: 6 }}
+                        disabled=${reviewingPaymentRequest === paymentRequest.id}
+                        onClick=${() => reviewPaymentRequest(paymentRequest, "reject")}
+                      >Reject</button>`}
+                    </td>
+                  </tr>`;
+                })}
+              </tbody>
+            </table>`
+          : html`<p class="mut" style=${{ marginTop: 10 }}>
+              No student payment requests yet.
+            </p>`}
+      </div>
       <div class="grid" style=${{ margin: "0 0 16px", maxWidth: "none" }}>
         ${stat("Total Fines", "₹" + total)}${stat(
           "Payments Received",
@@ -3451,30 +3863,7 @@ function AdminDash({
                       <td>₹${f.amount}</td>
                       <td>${f.paid ? "Paid" : "Pending"}</td>
                       <td>
-                        ${!f.paid &&
-                        html`<button
-                          class="btn"
-                          onClick=${() => {
-                            setFines(
-                              fines.map((x) =>
-                                x.id === f.id ? { ...x, paid: true } : x,
-                              ),
-                            );
-                            log(
-                              "admin",
-                              user.name,
-                              "Marked the fine of ₹" +
-                                f.amount +
-                                " as paid for " +
-                                nameOf(f.roll) +
-                                " (" +
-                                f.roll +
-                                ")",
-                            );
-                          }}
-                        >
-                          Mark Paid
-                        </button>`}${" "}<button
+                        <button
                           class="btn alt"
                           onClick=${() => {
                             setFines(fines.filter((x) => x.id !== f.id));
@@ -4069,6 +4458,7 @@ function App() {
     [bookings, setBookings] = useState([]),
     [issues, setIssues] = useState([]),
     [history, setHistory] = useState([]),
+    [paymentRequests, setPaymentRequests] = useState([]),
     [storage, setStorage] = useState({}),
     [hydrated, setHydrated] = useState(false),
     [loadError, setLoadError] = useState(""),
@@ -4101,6 +4491,7 @@ function App() {
     setBookings(next.bookings);
     setIssues(next.issues);
     setHistory(next.history);
+    setPaymentRequests(state.paymentRequests || []);
     setPref(next.preferences);
     setStorage(next.storage);
     setHydrated(true);
@@ -4171,7 +4562,7 @@ function App() {
     });
   }, [hydrated, users, books, fines, bookings, issues, history, pref, storage]);
   useEffect(() => {
-    if (user?.role !== "admin" || view !== "adm" || adm !== "dash") return;
+    if (user?.role !== "admin" || view !== "adm") return;
     let active = true;
     let refreshing = false;
     const refresh = async () => {
@@ -4186,7 +4577,7 @@ function App() {
         applyState(state);
         setSaveError("");
       } catch (error) {
-        if (active) setSaveError("Could not refresh registered students: " + error.message);
+        if (active) setSaveError("Could not refresh library data: " + error.message);
       } finally {
         refreshing = false;
       }
@@ -4300,6 +4691,12 @@ function App() {
       el && el.scrollIntoView({ behavior: "smooth" });
     }, 30);
   };
+  const refreshState = async () => {
+    await saveChain.current;
+    const state = await request("/state");
+    applyState(state);
+    return state;
+  };
   return html`<div>
     ${saveError &&
     html`<div
@@ -4345,6 +4742,18 @@ function App() {
             >
               🔔${urgent > 0 && html`<span class="badge">${urgent}</span>`}
             </button>`}
+        ${user.role === "admin" &&
+        html`<button
+          class="bell"
+          type="button"
+          title="Payment Settings"
+          aria-label="Payment Settings"
+          onClick=${() => {
+            setAdm("settings");
+            setView("adm");
+            window.scrollTo(0, 0);
+          }}
+        >💳</button>`}
         <button
           class="bell"
           title=${user.role === "admin" ? "Quick view" : "Library analytics"}
@@ -4396,6 +4805,7 @@ function App() {
             setIssues=${setIssues}
             storage=${storage}
             setStorage=${setStorage}
+            onRefreshState=${refreshState}
             onBack=${() => setView("home")}
           />`
         : view === "adm" && user.role === "admin"
@@ -4411,6 +4821,9 @@ function App() {
               setFines=${setFines}
               log=${log}
               history=${history}
+              paymentRequests=${paymentRequests}
+              setPaymentRequests=${setPaymentRequests}
+              setHistory=${setHistory}
               bookings=${bookings}
               setBookings=${setBookings}
               issues=${issues}
