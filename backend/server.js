@@ -5,7 +5,7 @@ const crypto = require("crypto");
 const { Transform } = require("stream");
 const { pipeline } = require("stream/promises");
 require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
-const { initializeDatabase, loadState, saveState } = require("./database");
+const { initializeDatabase, loadStateSnapshot, saveState } = require("./database");
 const bcrypt = require("bcryptjs");
 const PORT = process.env.PORT || 3000;
 const BCRYPT_ROUNDS = 12;
@@ -35,9 +35,11 @@ const EMPTY_STATE = {
   bookings: [],
   issues: [],
   history: [],
+  paymentRequests: [],
   preferences: {},
   storage: {},
 };
+const STATE_UPDATED_AT = Symbol("stateUpdatedAt");
 const LIST_KEYS = ["users", "books", "fines", "bookings", "issues", "history"];
 const OBJECT_KEYS = ["preferences", "storage"];
 
@@ -49,8 +51,7 @@ const httpError = (status, message) => Object.assign(new Error(message), { statu
 const isHash = (value) => typeof value === "string" && value.startsWith("$2");
 const lower = (value) => String(value == null ? "" : value).toLowerCase();
 
-// Every read-modify-write of the stored state runs one at a time. Without this,
-// two overlapping requests (e.g. signup + a state save) can overwrite each other.
+// The local lock serializes this process; database revision checks cover other instances.
 let stateLock = Promise.resolve();
 function exclusive(task) {
   const result = stateLock.then(task);
@@ -59,6 +60,18 @@ function exclusive(task) {
     () => {},
   );
   return result;
+}
+
+function exclusiveWithRetry(task) {
+  return exclusive(async () => {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await task();
+      } catch (error) {
+        if (error.code !== "STATE_WRITE_CONFLICT" || attempt >= 2) throw error;
+      }
+    }
+  });
 }
 
 function publicUser(user) {
@@ -90,13 +103,48 @@ function sanitizeState(state) {
     .map((book) => (book.by && !rolls.has(lower(book.by)) ? { ...book, by: null } : book));
   const bookIds = new Set(books.map((book) => String(book.id)));
   const linked = (row) => row && bookIds.has(String(row.bookId)) && rolls.has(lower(row.roll));
+  const fines = (state.fines || []).filter(
+    (fine) => fine && rolls.has(lower(fine.roll)) && Number(fine.amount) > 0,
+  );
+  const fineById = new Map(fines.map((fine) => [String(fine.id), fine]));
+  const paymentRequests = (state.paymentRequests || [])
+    .filter((paymentRequest) => {
+      if (
+        !paymentRequest ||
+        typeof paymentRequest.id !== "string" ||
+        !rolls.has(lower(paymentRequest.roll)) ||
+        !Array.isArray(paymentRequest.fineIds) ||
+        !paymentRequest.fineIds.length ||
+        !["awaiting_payment", "awaiting_verification", "confirmed", "rejected"].includes(paymentRequest.status) ||
+        !(Number(paymentRequest.amount) > 0)
+      )
+        return false;
+      return paymentRequest.fineIds.every((id) => {
+        const fine = fineById.get(String(id));
+        return fine && lower(fine.roll) === lower(paymentRequest.roll);
+      });
+    })
+    .map((paymentRequest) => ({
+      id: paymentRequest.id,
+      roll: paymentRequest.roll,
+      fineIds: [...new Set(paymentRequest.fineIds.map(String))],
+      amount: Number(paymentRequest.amount),
+      status: paymentRequest.status,
+      createdAt: String(paymentRequest.createdAt || ""),
+      transactionReference: String(paymentRequest.transactionReference || "").slice(0, 100),
+      submittedAt: String(paymentRequest.submittedAt || ""),
+      reviewedAt: String(paymentRequest.reviewedAt || ""),
+      reviewedBy: String(paymentRequest.reviewedBy || ""),
+      reviewNote: String(paymentRequest.reviewNote || "").slice(0, 300),
+    }));
   return {
     ...state,
     users,
     books,
-    fines: (state.fines || []).filter((fine) => fine && rolls.has(lower(fine.roll)) && Number(fine.amount) > 0),
+    fines,
     bookings: (state.bookings || []).filter(linked),
     issues: (state.issues || []).filter(linked),
+    paymentRequests,
   };
 }
 
@@ -170,11 +218,16 @@ function viewFor(user, state) {
     fines: state.fines.filter(own),
     bookings: state.bookings.filter(own),
     issues: state.issues.filter(own),
+    paymentRequests: (state.paymentRequests || []).filter(own),
     history: [],
     preferences: state.preferences,
     storage: Object.fromEntries(
       Object.entries(state.storage || {}).filter(
-        ([key]) => key === goalKey || key === shelfKey || key === "aobEntries",
+        ([key]) =>
+          key === goalKey ||
+          key === shelfKey ||
+          key === "aobEntries" ||
+          key === "paymentSettings",
       ),
     ),
   };
@@ -199,7 +252,16 @@ function profileUpdate(current, stored, sent) {
 
 function mergeAdmin(current, incoming) {
   const next = { ...current };
-  for (const key of LIST_KEYS) if (key !== "users" && Array.isArray(incoming[key])) next[key] = incoming[key];
+  for (const key of LIST_KEYS)
+    if (key !== "users" && key !== "fines" && Array.isArray(incoming[key])) next[key] = incoming[key];
+  if (Array.isArray(incoming.fines)) {
+    const storedById = new Map((current.fines || []).map((fine) => [String(fine.id), fine]));
+    next.fines = incoming.fines.map((fine) => {
+      if (!fine || typeof fine !== "object") return fine;
+      const stored = storedById.get(String(fine.id));
+      return { ...fine, paid: stored ? Boolean(stored.paid) : false };
+    });
+  }
   if (Array.isArray(incoming.books)) {
     const storedById = new Map((current.books || []).map((book) => [String(book.id), book]));
     next.books = incoming.books.map((book) => {
@@ -320,13 +382,16 @@ async function initDatabase() {
 }
 
 async function readState() {
-  const state = await loadState();
-  return { ...EMPTY_STATE, ...state };
+  const snapshot = await loadStateSnapshot();
+  const state = { ...EMPTY_STATE, ...snapshot.state };
+  Object.defineProperty(state, STATE_UPDATED_AT, { value: snapshot.updatedAt });
+  return state;
 }
 
-async function writeState(state) {
+async function writeState(state, expectedUpdatedAt = state[STATE_UPDATED_AT]) {
   const nextState = sanitizeState({ ...EMPTY_STATE, ...state });
-  await saveState(nextState);
+  const updatedAt = await saveState(nextState, expectedUpdatedAt);
+  Object.defineProperty(nextState, STATE_UPDATED_AT, { value: updatedAt });
   return nextState;
 }
 
@@ -598,6 +663,217 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, viewFor(authenticate(req, state), state));
     }
 
+    if (req.method === "POST" && url.pathname === "/api/payment-requests") {
+      const incoming = await readBody(req);
+      const result = await exclusiveWithRetry(async () => {
+        const state = await readState();
+        const me = authenticate(req, state);
+        if (me.role !== "student") throw httpError(403, "Students only.");
+        const requestedIds = Array.isArray(incoming.fineIds)
+          ? [...new Set(incoming.fineIds.map(String))]
+          : [];
+        if (!requestedIds.length || requestedIds.length > 20 || requestedIds.some((id) => !id))
+          throw httpError(400, "Select one or more valid fines to create a payment request.");
+        const paymentSettings = state.storage && state.storage.paymentSettings;
+        if (!paymentSettings || (!paymentSettings.qrCode && !paymentSettings.mobileNumber))
+          throw httpError(409, "The administrator has not configured payment details yet.");
+        const selectedFines = state.fines.filter(
+          (fine) =>
+            requestedIds.includes(String(fine.id)) &&
+            lower(fine.roll) === lower(me.roll),
+        );
+        if (selectedFines.length !== requestedIds.length)
+          throw httpError(404, "One or more selected fines could not be found.");
+        if (selectedFines.some((fine) => fine.paid))
+          throw httpError(409, "One or more selected fines have already been paid.");
+        const activeRequest = (state.paymentRequests || []).find(
+          (paymentRequest) =>
+            lower(paymentRequest.roll) === lower(me.roll) &&
+            ["awaiting_payment", "awaiting_verification"].includes(paymentRequest.status) &&
+            paymentRequest.fineIds.some((id) => requestedIds.includes(String(id))),
+        );
+        if (activeRequest) return { paymentRequest: activeRequest, reused: true };
+        const paymentRequest = {
+          id: crypto.randomUUID(),
+          roll: me.roll,
+          fineIds: requestedIds,
+          amount: Number(
+            selectedFines.reduce((sum, fine) => sum + Number(fine.amount), 0).toFixed(2),
+          ),
+          status: "awaiting_payment",
+          createdAt: new Date().toISOString(),
+          transactionReference: "",
+          submittedAt: "",
+          reviewedAt: "",
+          reviewedBy: "",
+          reviewNote: "",
+        };
+        state.paymentRequests = [...(state.paymentRequests || []), paymentRequest];
+        const saved = await writeState(state);
+        return {
+          paymentRequest: saved.paymentRequests.find((item) => item.id === paymentRequest.id),
+          reused: false,
+        };
+      });
+      return send(res, 200, result);
+    }
+
+    const paymentSubmitMatch = url.pathname.match(/^\/api\/payment-requests\/([^/]+)\/submit$/);
+    if (req.method === "POST" && paymentSubmitMatch) {
+      const incoming = await readBody(req);
+      const paymentRequestId = decodeURIComponent(paymentSubmitMatch[1]);
+      const result = await exclusiveWithRetry(async () => {
+        const state = await readState();
+        const me = authenticate(req, state);
+        if (me.role !== "student") throw httpError(403, "Students only.");
+        const paymentRequest = (state.paymentRequests || []).find(
+          (item) => item.id === paymentRequestId,
+        );
+        if (!paymentRequest || lower(paymentRequest.roll) !== lower(me.roll))
+          throw httpError(404, "Payment request not found.");
+        const reference = String(incoming.transactionReference || "").trim();
+        if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{5,99}$/.test(reference))
+          throw httpError(400, "Enter a valid transaction reference (6 to 100 characters).");
+        if (paymentRequest.status === "awaiting_verification") {
+          if (paymentRequest.transactionReference.toLowerCase() === reference.toLowerCase())
+            return { paymentRequest, reused: true };
+          throw httpError(409, "This payment request has already been submitted for verification.");
+        }
+        if (paymentRequest.status !== "awaiting_payment")
+          throw httpError(409, "This payment request is no longer active.");
+        const duplicateReference = (state.paymentRequests || []).some(
+          (item) =>
+            item.id !== paymentRequestId &&
+            item.transactionReference &&
+            item.transactionReference.toLowerCase() === reference.toLowerCase(),
+        );
+        if (duplicateReference)
+          throw httpError(409, "This transaction reference has already been submitted.");
+        const fineIds = new Set(paymentRequest.fineIds.map(String));
+        const selectedFines = state.fines.filter(
+          (fine) =>
+            fineIds.has(String(fine.id)) &&
+            lower(fine.roll) === lower(me.roll),
+        );
+        if (
+          selectedFines.length !== fineIds.size ||
+          selectedFines.some((fine) => fine.paid)
+        )
+          throw httpError(409, "The selected fine has changed. Refresh your page and try again.");
+        paymentRequest.transactionReference = reference;
+        paymentRequest.submittedAt = new Date().toISOString();
+        paymentRequest.status = "awaiting_verification";
+        const saved = await writeState(state);
+        return {
+          paymentRequest: saved.paymentRequests.find((item) => item.id === paymentRequestId),
+          reused: false,
+        };
+      });
+      return send(res, 200, result);
+    }
+
+    const paymentDecisionMatch = url.pathname.match(/^\/api\/payment-requests\/([^/]+)\/decision$/);
+    if (req.method === "POST" && paymentDecisionMatch) {
+      const incoming = await readBody(req);
+      const paymentRequestId = decodeURIComponent(paymentDecisionMatch[1]);
+      const result = await exclusiveWithRetry(async () => {
+        const state = await readState();
+        const me = authenticate(req, state);
+        if (me.role !== "admin") throw httpError(403, "Administrators only.");
+        const paymentRequest = (state.paymentRequests || []).find(
+          (item) => item.id === paymentRequestId,
+        );
+        if (!paymentRequest) throw httpError(404, "Payment request not found.");
+        const decision = incoming.decision;
+        if (decision !== "confirm" && decision !== "reject")
+          throw httpError(400, "Choose whether to confirm or reject this payment.");
+        if (paymentRequest.status !== "awaiting_verification") {
+          if (paymentRequest.status === (decision === "confirm" ? "confirmed" : "rejected"))
+            return {
+              paymentRequest,
+              fines: state.fines,
+              history: state.history,
+              paymentRequests: state.paymentRequests,
+              version: state.version,
+            };
+          throw httpError(409, "Only submitted payment requests can be reviewed.");
+        }
+        const now = new Date().toISOString();
+        paymentRequest.reviewedAt = now;
+        paymentRequest.reviewedBy = me.name;
+        paymentRequest.reviewNote =
+          typeof incoming.note === "string" && incoming.note.trim()
+            ? incoming.note.trim().slice(0, 300)
+            : decision === "reject"
+              ? "Payment could not be verified. Please contact the library administrator."
+              : "";
+        if (decision === "confirm") {
+          const fineIds = new Set(paymentRequest.fineIds.map(String));
+          const selectedFines = state.fines.filter(
+            (fine) =>
+              fineIds.has(String(fine.id)) &&
+              lower(fine.roll) === lower(paymentRequest.roll),
+          );
+          const amount = Number(
+            selectedFines.reduce((sum, fine) => sum + Number(fine.amount), 0).toFixed(2),
+          );
+          if (
+            selectedFines.length !== fineIds.size ||
+            selectedFines.some((fine) => fine.paid) ||
+            Math.round(amount * 100) !== Math.round(Number(paymentRequest.amount) * 100)
+          )
+            throw httpError(409, "The fine total has changed. Refresh and review the request again.");
+          state.fines = state.fines.map((fine) =>
+            fineIds.has(String(fine.id)) &&
+            lower(fine.roll) === lower(paymentRequest.roll)
+              ? { ...fine, paid: true }
+              : fine,
+          );
+          paymentRequest.status = "confirmed";
+          const student = state.users.find(
+            (candidate) => lower(candidate.roll) === lower(paymentRequest.roll),
+          );
+          state.history = [
+            {
+              id: Date.now() + Math.random(),
+              at: now,
+              by: "admin",
+              actor: me.name,
+              text:
+                "Verified payment of ₹" +
+                amount +
+                " for " +
+                (student ? student.name : paymentRequest.roll) +
+                " (" +
+                paymentRequest.roll +
+                ")",
+              data: {
+                action: "fine-payment",
+                paymentRequestId,
+                roll: paymentRequest.roll,
+                amount,
+                fineIds: paymentRequest.fineIds,
+                reason: selectedFines.map((fine) => fine.reason).filter(Boolean).join(", "),
+              },
+            },
+            ...(state.history || []),
+          ].slice(0, 500);
+        } else {
+          paymentRequest.status = "rejected";
+        }
+        if (decision === "confirm") state.version = (Number(state.version) || 0) + 1;
+        const saved = await writeState(state);
+        return {
+          paymentRequest: saved.paymentRequests.find((item) => item.id === paymentRequestId),
+          fines: saved.fines,
+          history: saved.history,
+          paymentRequests: saved.paymentRequests,
+          version: saved.version,
+        };
+      });
+      return send(res, 200, result);
+    }
+
     if (req.method === "POST" && url.pathname === "/api/auth/signup") {
       const incoming = await readBody(req);
       const roll = String(incoming.roll || "").trim();
@@ -644,7 +920,10 @@ const server = http.createServer(async (req, res) => {
           role: isAdmin ? "admin" : "student",
           pic: "",
         };
-        await writeState({ ...state, users: [...state.users, created], version: (Number(state.version) || 0) + 1 });
+        await writeState(
+          { ...state, users: [...state.users, created], version: (Number(state.version) || 0) + 1 },
+          state[STATE_UPDATED_AT],
+        );
         return created;
       });
       return send(res, 201, { user: publicUser(user) });
@@ -795,7 +1074,7 @@ const server = http.createServer(async (req, res) => {
           );
         const next = me.role === "admin" ? mergeAdmin(current, incoming) : mergeStudent(current, incoming, me);
         next.version = (Number(current.version) || 0) + 1;
-        const saved = await writeState(next);
+        const saved = await writeState(next, current[STATE_UPDATED_AT]);
         const remainingPdfIds = new Set(saved.books.map((book) => book.pdfId).filter(Boolean));
         for (const book of current.books || []) {
           if (book.pdfId && !remainingPdfIds.has(book.pdfId)) deletedPdfs.push(book.pdfId);
@@ -824,7 +1103,7 @@ const server = http.createServer(async (req, res) => {
           storage: { ...incoming.storage, ...current.storage },
           version: (Number(current.version) || 0) + 1,
         };
-        return writeState(merged);
+        return writeState(merged, current[STATE_UPDATED_AT]);
       });
       return send(res, 200, { ...clientState(state), migrated: true, migrationId: crypto.randomUUID() });
     }
